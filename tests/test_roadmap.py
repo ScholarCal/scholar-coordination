@@ -7,6 +7,7 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "lane-coordinator", "scripts")
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, HERE)
 import adr  # noqa: E402
+import decision  # noqa: E402
 import roadmap as rmod  # noqa: E402
 import tracker as tr  # noqa: E402
 import work_queue as wq  # noqa: E402
@@ -145,7 +146,8 @@ class Status(unittest.TestCase):
         r, data = wq.compute(self.repo, data=data)
         ledger = [{"kind": "ticket", "date": (today.fromordinal(today.toordinal() - 6)).isoformat()}] * ledger_rows
         rm, _ = rmod.parse(ROADMAP)
-        return r, rmod.status(rm, r, data, adr.scan(self.d), ["v1.0.0"], ledger, today=today, lanes=["01", "02"])
+        return r, rmod.status(rm, r, data, decision.scan(self.repo, {}), ["v1.0.0"], ledger, today=today,
+                              lanes=["01", "02"])
 
     def test_roadmap_order_ranks_the_planner(self):
         b3 = tr.create(self.gh, self.t, "story", "Refunds", epic="billing")["issue"]
@@ -158,7 +160,7 @@ class Status(unittest.TestCase):
         _, s = self.run_status(ledger_rows=8)  # 2 tickets/week
         m1, m2 = s["milestones"]
         self.assertEqual((m1["total"], m1["done"], m1["blocked"]), (2, 0, 2))
-        self.assertEqual(m1["decisions"], [{"adr": "ADR-0001", "title": "Auth provider", "blocks": 2}])
+        self.assertEqual(m1["decisions"], [{"id": "ADR-0001", "title": "Auth provider", "blocks": 2}])
         self.assertEqual(m1["epics"][0]["key"], "auth")
         self.assertEqual((m2["done"], m2["in_production"], m2["on_staging"]), (2, 1, 1))
         self.assertEqual(m2["releases"], ["v1.0.0", "v1.1.0 (staging)"])

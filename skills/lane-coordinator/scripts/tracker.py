@@ -25,7 +25,7 @@ cancelled. staging = on a release candidate in staging; deployed = in production
 Sessions move their own tickets up to merging (ready for review). Only the coordinator session
 (tracker.coordinator_session, default 00) sets merged, staging, deployed, done and cancelled; done closes the issue.
 A session holds one active ticket at a time.
-The session is --session, else $LANE_SESSION, else the worktree folder's "-NN" suffix (myhoa2-03 → 03), else 00.
+The session is --session, else $LANE_SESSION, else the worktree folder's "-NN" suffix (acme-03 → 03), else 00.
 """
 import argparse, json, os, re, subprocess, sys, uuid
 from datetime import datetime, timedelta, timezone

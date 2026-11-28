@@ -25,7 +25,7 @@ Exit: Sign-up to profile works end to end in staging.
 
 ### auth — Accounts and sign-in
 Lane: 01
-Depends on: ADR-0001
+Depends on: ADR-001
 Email sign-up, sign-in, sessions and password reset.
 
 ### profiles — Member profiles
@@ -38,7 +38,7 @@ Exit: A real card payment succeeds in staging.
 
 ### billing — Plans, checkout and receipts
 Lane: 03
-Depends on: ADR-0002
+Depends on: BDR-001
 
 ## M3 — Launch
 Due: 2027-05-01
@@ -50,7 +50,7 @@ Lane: 04
 
 
 def build():
-    import adr, release, roadmap, tracker as tr, work_queue as wq
+    import decision as dec, release, roadmap, tracker as tr, work_queue as wq
     from common import state_dir
     from fake_gh import FakeGitHub
 
@@ -71,13 +71,25 @@ def build():
     with open(cfg_path, "w") as fh:
         json.dump(cfg, fh, indent=2)
 
-    # ADRs: one decided earlier, one waiting on the owner, one accepted.
-    d = os.path.join(repo, "docs", "adr")
-    adr.new(d, "Auth provider: email links and passkeys", today="2026-12-01")
-    adr.set_status(d, "1", "accepted", today="2026-12-03")
-    adr.new(d, "Billing provider", owner="the product owner", today="2026-12-10")
-    adr.new(d, "Money is stored as integer cents", today="2026-12-02")
-    adr.set_status(d, "3", "accepted", today="2026-12-04")
+    # The decision registry: technical, business, product and operational records at different points in the lifecycle.
+    D = lambda *a, **k: dec.new(repo, cfg, *a, **k)
+    S = lambda *a, **k: dec.set_status(repo, cfg, *a, **k)
+    D("ADR", "Auth: email links and passkeys", owner="the tech lead", today="2026-12-01")
+    S("ADR-001", "approved", note="security review passed", today="2026-12-03")
+    D("BDR", "Pricing: a free tier for small teams, paid plans above it", owner="the product owner", today="2026-12-10")
+    out["dec_status"] = json.dumps(S("BDR-001", "under-review", note="testing the 25-seat threshold with five customers",
+                                     today="2027-01-06"), indent=2)
+    D("PDR", "Sign-up asks for an email only; profile details come later", owner="the product owner", today="2026-11-20")
+    S("PDR-001", "approved", note="fewer fields, higher completion", today="2026-11-22")
+    D("ODR", "Support: business-hours chat, 1-day email reply", owner="the operations lead", today="2026-10-01")
+    S("ODR-001", "approved", today="2026-10-02")
+    with open(os.path.join(repo, "docs", "decisions", "BDR-001-pricing-a-free-tier-for-small-teams-paid-plans-above-it.md")) as fh:
+        out["dec_record"] = fh.read().split("## 3. Problem Statement")[0].strip() + "\n\n…"
+    out["dec_new_cmds"] = "\n".join([
+        'decision.py new ADR "Auth: email links and passkeys" --owner "the tech lead"',
+        'decision.py new BDR "Pricing: a free tier for small teams, paid plans above it" --owner "the product owner"',
+        'decision.py new PDR "Sign-up asks for an email only; profile details come later" --owner "the product owner"',
+        'decision.py new ODR "Support: business-hours chat, 1-day email reply" --owner "the operations lead"'])
 
     with open(os.path.join(repo, "docs", "roadmap.md"), "w") as fh:
         fh.write(ROADMAP)
@@ -98,9 +110,10 @@ def build():
             gh.add_labels(n, list(labels))
         return n
 
-    signup = story("Sign-up with email", "auth", ["kind:feature", "stack:sec"], size="M", priority="p0")
+    signup = story("Sign-up with email", "auth", ["kind:feature", "stack:sec"], size="M", priority="p0",
+                   depends="PDR-001")
     signin = story("Sign-in and sessions", "auth", ["stack:sec"], size="M", priority="p0", depends=f"#{signup}",
-                   body="Follows ADR-0001.")
+                   body="Follows ADR-001.")
     reset = story("Password reset", "auth", ["stack:sec"], size="S", priority="p1", depends=f"#{signin}")
     profile = story("Profile page", "profiles", ["stack:ui"], size="M", priority="p1", depends=f"#{signin}")
     avatar = story("Avatar upload", "profiles", size="M", priority="p2")
@@ -163,19 +176,22 @@ def build():
     r, data = wq.compute(repo, lanes, data=snap())
     from common import load_json
     out["queue"] = _trim_queue(wq.dag.render_report(r) + wq.models_section(r, data, load_json(os.path.join(sd, "routing.json"))))
-    adrs = adr.scan(d)
-    out["adr_list"] = "\n".join(f"ADR-{x['num']}  {x['status']:<11} {x['title']}" for x in adrs)
-    out["adr_pending"] = adr.render_pending(adr.pending(adrs, r)).strip()
-    out["adr_for_ticket"] = json.dumps(adr.for_ticket(gh, adrs, checkout), indent=2, ensure_ascii=False)
+    recs = dec.scan(repo, cfg)
+    out["dec_list"] = "\n".join(f"{x['id']:<9} {dec.state_of(x):<13} {x['title']}" for x in recs)
+    with open(os.path.join(repo, "docs", "decisions", "README.md")) as fh:
+        out["dec_index"] = fh.read().strip()
+    out["dec_pending"] = dec.render_pending(dec.pending(recs, r)).strip()
+    out["dec_review"] = dec.render_review(dec.review(recs, r, today=TODAY.isoformat())).strip()
+    out["dec_for_ticket"] = json.dumps(dec.for_ticket(gh, recs, checkout, cfg), indent=2, ensure_ascii=False)
     gh.prs[120] = {"number": 120, "title": "Sign-in and sessions", "body": f"Refs #{signin}", "state": "open",
                    "merged": False, "base": "integration", "head": "e1-signin",
                    "files": [{"filename": "src/auth/session.ts", "patch": "+export const SESSION_DAYS = 30"}]}
     gh.prs[121] = {"number": 121, "title": "Plans table", "body": f"Refs #{plans}", "state": "open",
                    "merged": False, "base": "integration", "head": "e3-plans",
-                   "files": [{"filename": "docs/adr/0002-billing-provider.md",
-                              "patch": "-- **Status:** Proposed — 2026-12-10\n+- **Status:** Accepted — 2027-01-11"}]}
-    out["adr_check_ok"] = json.dumps(adr.check_pr(gh, adrs, 120, "docs/adr"), indent=2, ensure_ascii=False)
-    out["adr_check_bad"] = json.dumps(adr.check_pr(gh, adrs, 121, "docs/adr"), indent=2, ensure_ascii=False)
+                   "files": [{"filename": "docs/decisions/BDR-001-pricing-a-free-tier-for-small-teams-paid-plans-above-it.md",
+                              "patch": "-- **Status:** Under Review\n+- **Status:** Approved"}]}
+    out["dec_check_ok"] = json.dumps(dec.check_pr(gh, recs, 120, cfg, repo), indent=2, ensure_ascii=False)
+    out["dec_check_bad"] = json.dumps(dec.check_pr(gh, recs, 121, cfg, repo), indent=2, ensure_ascii=False)
     out["board"] = tr.render_board(tr.board(gh, t, now=datetime(2027, 1, 11, 9, tzinfo=timezone.utc))).strip()
 
     # Ledger for the last four weeks: enough history for a forecast and a routing suggestion.
@@ -204,7 +220,7 @@ def build():
     out["sprint"] = run(os.path.join(SCRIPTS, "sprint.py"), "--repo", repo, "--today", "2027-01-10")
 
     from common import load_ledger
-    s = roadmap.status(rm, r, data, adrs, ["v0.1.0"], load_ledger(sd), today=TODAY, lanes=lanes)
+    s = roadmap.status(rm, r, data, recs, ["v0.1.0"], load_ledger(sd), today=TODAY, lanes=lanes)
     out["roadmap_status"] = roadmap.render_status(s).strip()
 
     shutil.rmtree(tmp, ignore_errors=True)

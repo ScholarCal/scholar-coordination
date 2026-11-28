@@ -23,7 +23,7 @@ Exit: Sign-up works in staging.
 
 ### auth — Accounts and sign-in   ← an epic: key — title
 Lane: 01                          ← the lane that owns it
-Depends on: ADR-0001              ← the epic's (and so its stories') dependencies
+Depends on: BDR-001               ← the epic's (and so its stories') dependencies: decisions, tickets, milestones
 Free text becomes the epic issue's description.
 ```
 
@@ -49,7 +49,7 @@ A summary table, plus one section per milestone in roadmap order:
 - **chain:** the longest chain of not-done work left in the milestone;
 - **shipped:** tickets in production, and on staging, with the release versions (from `release:` labels and the production tags);
 - **epics:** each one's progress and lane;
-- **decisions holding it up:** Proposed ADRs that block tickets in this milestone, directly or downstream;
+- **decisions holding it up:** undecided records (BDR/PDR/ADR/ODR) that block tickets in this milestone, directly or downstream. A milestone where nothing can move until a decision is made shows ⛔ *waiting on …* instead of a forecast;
 - **biggest blockers:** the not-done tickets in the milestone that unblock the most;
 - **forecast:** from the ledger's throughput (tickets merged per week over the last four weeks). It is the later of two estimates:
   - the remaining tickets in this milestone and every earlier one, divided by throughput;
@@ -61,7 +61,7 @@ A summary table, plus one section per milestone in roadmap order:
 ## The coordinator's roadmap rhythm
 
 1. **Planning with the owner:** edit `docs/roadmap.md`, commit it on the integration branch, then run `roadmap.py sync`, check the plan, and run `sync --apply`.
-2. **Break each new epic into stories and tasks** with `tracker.py story`/`task`. A story that needs a decision first gets an ADR and `--depends ADR-NNNN`.
+2. **Break each new epic into stories and tasks** with `tracker.py story`/`task`. A story that needs a decision first gets a decision record (`decision.py new BDR …`) and `--depends BDR-NNN`.
 3. **Weekly, at sprint end and before each release:** run `roadmap.py status`.
    - **At risk:** re-plan. Cut scope, move an epic to a later milestone in the file and re-sync, open a lane, or chase the decisions holding it up.
    - **Drift:** resolve it by putting the item on the roadmap or closing it.

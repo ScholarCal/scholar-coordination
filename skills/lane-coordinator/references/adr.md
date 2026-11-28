@@ -1,4 +1,6 @@
-# Architecture Decision Records (`scripts/adr.py`)
+# Legacy ADR folders (`scripts/adr.py`)
+
+> New projects keep every decision, technical ones included, in the **decision registry**; see `decisions.md`. This page covers projects that already have a `docs/adr/NNNN-slug.md` folder. Those ADRs also appear in the registry and gate work the same way.
 
 An ADR records one decision: its context, the decision itself, its consequences, and the alternatives rejected. The coordinator owns ADRs. Sessions build on accepted ADRs, and they may draft a new ADR, but they never decide one.
 

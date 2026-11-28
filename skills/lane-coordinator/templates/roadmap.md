@@ -12,11 +12,11 @@ them. Stories and tasks are created under the epics with tracker.py.
 ## M1 — Foundation
 Due: 2027-01-31
 Goal: A member can sign up, sign in and see their account.
-Exit: Sign-up to first sign-in works end to end in staging; ADR-0001 accepted.
+Exit: Sign-up to first sign-in works end to end in staging; ADR-001 approved.
 
 ### auth — Accounts and sign-in
 Lane: 01
-Depends on: ADR-0001
+Depends on: ADR-001
 Email and password sign-up, sign-in, password reset and sessions.
 
 ## M2 — Billing

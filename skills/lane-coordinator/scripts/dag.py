@@ -8,7 +8,7 @@ smaller first. Each active lane takes the top of its own queue; a lane with noth
 unassigned or paused-lane item.
 
 Nothing here closes or edits an issue: "merged but still open" is reported for the coordinator to act on.
-Ported from myhoa2's scripts/lib/work-queue.ts; field names stay camelCase so --json output matches it.
+Ported from a TypeScript work queue; field names stay camelCase so its --json output stays compatible.
 """
 import re
 import sys
@@ -17,6 +17,8 @@ from collections import deque
 sys.setrecursionlimit(max(10000, sys.getrecursionlimit()))
 
 SIZE_ORDER = {"S": 0, "M": 1, "L": 2}
+DECISION_PREFIXES = ("ADR", "BDR", "PDR", "ODR")  # decision registry IDs (BDR-001 …); work_queue.py may widen this
+DECISION_OK = {"approved", "implemented", "validated", "accepted"}
 
 # Project-specific names; work_queue.py overrides these from config.json.
 DEFAULTS = {
@@ -27,7 +29,7 @@ DEFAULTS = {
     "priority_label": r"^priority:p(\d)$",
     "task_label": "type:task",
     "status_prefix": "status:",
-    "session_label_re": None,  # e.g. ^myhoa2-(\d+)$ : set by work_queue.py from the tracker config
+    "session_label_re": None,  # e.g. ^acme-(\d+)$ : set by work_queue.py from the tracker config
     "milestones": False,       # read milestones: rank by them, `milestone:` deps, a per-milestone report
 }
 
@@ -88,6 +90,9 @@ def parse_dep(text):
     m = re.match(r"^ADR-(\d{4})(?!\d)", raw)
     if m:
         return {"raw": raw, "kind": "adr", "adr": m.group(1)}
+    m = re.match(rf"^({'|'.join(DECISION_PREFIXES)})-(\d{{3,4}})(?!\d)", raw)
+    if m:  # a decision record (ADR-NNNN with four digits is the legacy ADR folder, handled above)
+        return {"raw": raw, "kind": "decision", "id": f"{m.group(1)}-{m.group(2)}"}
     m = re.match(r"^(?:EPIC\s+(\d+)|E(\d+))(?![\w-])(.*)$", raw, re.I | re.S)
     # "EPIC 16 extension" and "EPIC 22's AI-provider ADR" name work that is not that epic's stories.
     if m and not re.match(r"^\s*(extension\b|['’]s\b)", m.group(3), re.I):
@@ -564,6 +569,11 @@ def build_queue(stories, issues, prs, adrs, active_lanes=None, cfg=None):
                     pending.append((n, dep, members))
                 else:
                     note_unparsed(dep["raw"], n["id"])
+            elif dep["kind"] == "decision":
+                st = (cfg.get("decisions") or {}).get(dep["id"])
+                if st not in DECISION_OK and not any(u["dep"] == dep["id"] for u in n["unmet"]):
+                    why = "no such decision" if st is None else st.replace("-", " ").capitalize()
+                    n["unmet"].append({"dep": dep["id"], "why": why, "storyIds": []})
             elif dep["kind"] == "adr":
                 st = adrs.get(dep["adr"], ...)
                 if not is_accepted(None if st is ... else st):

@@ -5,13 +5,13 @@ This guide follows a fictional project, **acme**, through a coordinator's week. 
 In Claude Code you rarely type these commands yourself. You ask the coordinator ("roadmap status", "plan the lanes", "review #120"), and it runs them. They're shown so you know what's happening and can run them yourself. Each is `python3 -I ${CLAUDE_SKILL_DIR}/scripts/<script>`; the guide drops that prefix.
 
 **Roles:**
-- **Coordinator (session 00):** opened at the repo's main checkout. It plans, decides ADRs with you, reviews, merges, releases and closes tickets.
+- **Coordinator (session 00):** opened at the repo's main checkout. It plans, records decisions with their owners, reviews, merges, releases and closes tickets.
 - **Worker sessions (01, 02, …):** each opened in a git worktree named `acme-NN`. Each claims one ticket at a time and carries it to a reviewable PR.
 
 **acme's starting point:**
 - three milestones;
 - four epics, one lane each;
-- three ADRs, one of which (the billing provider) the owner hasn't decided yet;
+- four decision records, one of each kind. The pricing decision (BDR-001) is still under review;
 - last sprint shipped sign-up in `v0.1.0`;
 - the landing page is on staging in `v0.2.0-rc.1`.
 
@@ -19,7 +19,7 @@ In Claude Code you rarely type these commands yourself. You ask the coordinator 
 
 ## 1. The roadmap
 
-`docs/roadmap.md` is the plan. It lists the milestones in delivery order, each with a due date, goal and exit criteria, and the epics under each milestone, with a lane and any ADR they depend on.
+`docs/roadmap.md` is the plan. It lists the milestones in delivery order, each with a due date, goal and exit criteria, and the epics under each milestone, with a lane and any decision they depend on.
 
 ```markdown
 {{roadmap_file}}
@@ -64,7 +64,7 @@ $ tracker.py next                       # in ~/code/acme-03
 {{next_03}}
 ```
 
-Lane 03 gets nothing because everything in billing waits on **ADR-0002**, which is still Proposed. It can't borrow from the other lanes either, because they're all active; that rule keeps lanes from editing each other's files. Section 5 is where the coordinator deals with it.
+Lane 03 gets nothing because everything in billing waits on **BDR-001**, the pricing decision, which is still under review. It can't borrow from the other lanes either, because they're all active; that rule keeps lanes from editing each other's files. Section 5 is where the coordinator deals with it.
 
 A session moves its own ticket through `in-progress → testing → merging`. `blocked` requires a note:
 
@@ -88,7 +88,7 @@ Every move leaves a comment on the issue, which serves as both the audit trail a
 
 ## 4. Planning: the dependency graph
 
-`work_queue.py` builds the dependency graph from the tracker's tickets, ADRs and milestones, then ranks what's ready for each lane. With `--models`, it also says which model each lane's next item should use.
+`work_queue.py` builds the dependency graph from the tracker's tickets, decision records and milestones, then ranks what's ready for each lane. With `--models`, it also says which model each lane's next item should use.
 
 ```text
 $ work_queue.py --lanes 01,02,03,04 --models
@@ -96,30 +96,57 @@ $ work_queue.py --lanes 01,02,03,04 --models
 ```
 
 Some things to read off this report:
-- **The top blocker** is `#12 Plans table`, and it's blocked by an ADR.
+- **The top blocker** is `#12 Plans table`, and it's blocked by the pricing decision.
 - **Lane 02's next item:** with the storage task blocked, lane 02's next item is the new crop task.
 - **Milestones:** the table shows how much work is left in each milestone and how long its longest chain is.
 
-## 5. Decisions: ADRs
+## 5. Decisions: the registry
+
+Every decision that shapes the product lives in one registry, `docs/decisions/`, whatever its kind: **business** (BDR), **product** (PDR), **technical** (ADR) or **operational** (ODR). All four use the same template and lifecycle: Proposed → Under Review → Approved/Rejected → Implemented → Validated, or Superseded by a newer record. Anyone can draft a record; only the coordinator records a status change, after the record's Decision Owner has decided.
 
 ```text
-$ adr.py list
-{{adr_list}}
+{{dec_new_cmds}}
 
-$ adr.py pending
-{{adr_pending}}
+$ decision.py status BDR-001 under-review --note "testing the 25-seat threshold with five customers"
+{{dec_status}}
 ```
 
-`pending` ranks the undecided ADRs by how much work waits on them, directly and downstream. This is the coordinator's list of decisions to get from the owner. Once the owner decides, the coordinator runs `adr.py status 0002 accepted --note "…"`, and the billing tickets become ready on the next plan.
+The start of the pricing record, from the shared template (it continues with problem statement, options, decision, rationale, expected impact, success criteria, consequences, dependencies, reversal conditions, related records, a business-only *Financial impact* section and the change log):
 
-When briefing a session, the coordinator includes the ADRs the ticket, its story and its epic name:
+```markdown
+{{dec_record}}
+```
+
+The generated index, `docs/decisions/README.md`, is the single source of truth:
+
+```markdown
+{{dec_index}}
+```
+
+`pending` ranks the undecided records by how much work waits on them, directly and downstream. This is what the coordinator takes to each Decision Owner:
 
 ```text
-$ adr.py for-ticket 13
-{{adr_for_ticket}}
+$ decision.py pending
+{{dec_pending}}
 ```
 
-A warning here means the ticket isn't ready to claim, which is why the planner keeps it blocked.
+`review` keeps the lifecycle honest:
+- a decision whose work is all done should be marked **implemented**;
+- one past its review date gets its **Reversal Conditions** checked, or is **validated** against its Success Criteria.
+
+```text
+$ decision.py review
+{{dec_review}}
+```
+
+When briefing a session, the coordinator includes the decisions the ticket, its story and its epic rely on:
+
+```text
+$ decision.py for-ticket 13
+{{dec_for_ticket}}
+```
+
+A warning here means the ticket isn't ready to claim, which is why the planner keeps it blocked. When requirements change, a decision is never edited. A new record supersedes it (`decision.py new BDR … --supersedes BDR-001`, then `status BDR-001 superseded --by BDR-002`), and both keep their history.
 
 ## 6. The board
 
@@ -132,17 +159,17 @@ The storage task has been blocked since Friday with no update. It shows as a **s
 
 ## 7. Review
 
-Before reviewing the diff, the coordinator runs the ADR gate:
+Before reviewing the diff, the coordinator runs the decision gate:
 
 ```text
-$ adr.py check --pr 120
-{{adr_check_ok}}
+$ decision.py check --pr 120
+{{dec_check_ok}}
 
-$ adr.py check --pr 121
-{{adr_check_bad}}
+$ decision.py check --pr 121
+{{dec_check_bad}}
 ```
 
-PR 121 tried to accept the billing provider itself. Only the coordinator decides ADRs, with the owner, so the check fails (exit code 1). The coordinator sends the PR back with `tracker.py status N in-progress --note "…"`.
+PR 121 tried to approve the pricing decision itself. Only the coordinator records decisions, once their owner has decided, so the check fails (exit code 1). The coordinator sends the PR back with `tracker.py status N in-progress --note "…"`.
 
 When a PR is clean, the coordinator merges it and runs `tracker.py --session 00 status N merged --pr P`. The session then runs `tracker.py cleanup` and claims its next ticket.
 
@@ -191,8 +218,8 @@ $ roadmap.py status
 
 How to read it:
 - **M1 is 🔴 at risk.** At the current pace of about 2 tickets a week across 4 lanes, it lands two days after its due date. Part of the reason is that the M1 profile badge waits on M2's Plans table, which in turn waits on the billing decision.
-- **M2 and M3 are ⛔ waiting on ADR-0002.** Nothing left in them can start until the owner decides. M3's pricing page needs the Plans table too.
-- **The coordinator's move:** chase ADR-0002 first, since it unblocks all three milestones, or move the badge to M2 in `docs/roadmap.md` and re-sync.
+- **M2 and M3 are ⛔ waiting on BDR-001.** Nothing left in them can start until the product owner decides pricing. M3's pricing page needs the Plans table too.
+- **The coordinator's move:** chase BDR-001 first, since it unblocks all three milestones, or move the badge to M2 in `docs/roadmap.md` and re-sync.
 
 ## 10. Models and sprint end
 
@@ -220,8 +247,9 @@ The five large UI tickets run on Haiku as the 10% exploration sample all passed 
 | `roadmap.py` | `init`, `check`, `sync [--apply]`, `status [--json]` |
 | `tracker.py` | `setup`, `milestone`, `epic`, `story`, `task`, `claim`, `next [--milestone]`, `status`, `release`, `mine`, `board`, `deployed`, `cleanup` |
 | `work_queue.py` | `[--lanes] [--milestone] [--models] [--json]` |
-| `adr.py` | `init`, `new`, `status`, `list`, `pending`, `for-ticket`, `check --pr [--coordinator]` |
+| `decision.py` | `init`, `new`, `status`, `list`, `index`, `pending`, `review`, `for-ticket`, `check --pr [--coordinator]` |
+| `adr.py` | legacy `docs/adr/NNNN` folders only |
 | `release.py` | `plan`, `promote`, `staging --pr`, `prod [--done]`, `status` |
 | `route.py` / `sprint.py` / `usage.py` | model routing, sprint-end tuning, transcript cost |
 
-Details are in `skills/lane-coordinator/references/`: `roadmap.md`, `tracker.md`, `queue.md`, `adr.md`, `release.md` and `metrics.md`.
+Details are in `skills/lane-coordinator/references/`: `roadmap.md`, `tracker.md`, `queue.md`, `decisions.md`, `adr.md` (legacy folders), `release.md` and `metrics.md`.

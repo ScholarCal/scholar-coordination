@@ -8,7 +8,7 @@ Tickets are GitHub issues, and the state of every ticket lives in its labels, so
 |---|---|---|
 | `project` | repo folder name | prefix of the session tags |
 | `repo` | `gh repo view` | `owner/name` |
-| `session_label` | `{project}-{session}` | session tag, e.g. `myhoa2-03` |
+| `session_label` | `{project}-{session}` | session tag, e.g. `acme-03` |
 | `coordinator_session` | `00` | the only session that may set merged / staging / deployed / done / cancelled |
 | `milestone_mode` | `github` | `github` = native milestones; `label` = `milestone:<name>` labels |
 | `close_on` | `done` | first state that closes the issue: `merged`, `staging`, `deployed` or `done` |

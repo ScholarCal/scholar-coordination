@@ -41,10 +41,18 @@
     "staging_cmd": null,
     "prod_cmd": null
   },
-  "adr": {
-    "dir": "docs/adr"
-  },
   "roadmap": {
     "path": "docs/roadmap.md"
+  },
+  "decisions": {
+    "dir": "docs/decisions",
+    "digits": 3,
+    "review_after_days": 90,
+    "categories": {
+      "BDR": "Business",
+      "PDR": "Product",
+      "ADR": "Technical",
+      "ODR": "Operational"
+    }
   }
 }

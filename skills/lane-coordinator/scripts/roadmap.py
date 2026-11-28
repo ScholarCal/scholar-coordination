@@ -9,7 +9,7 @@ Usage: python3 -I roadmap.py [--repo PATH] <command> ...
                                lane, description). Dry run by default. Never deletes; reports GitHub milestones and
                                epics the roadmap doesn't mention, and closes milestones whose tickets have all shipped
   status [--json OUT] [--data SNAP] [--lanes ..]
-                               the one-page view: per milestone, progress, epics, the decisions (ADRs) blocking
+                               the one-page view: per milestone, progress, epics, the decisions (BDR/PDR/ADR/ODR) blocking
                                it, what is in staging and production, the critical chain, and a forecast from the
                                ledger's throughput, flagged when it lands after the due date
 
@@ -208,14 +208,14 @@ def throughput(ledger, today, days=28):
     return n / (days / 7)
 
 
-def status(rm, r, data, adrs, prod_versions, ledger, today=None, lanes=None):
+def status(rm, r, data, decisions, prod_versions, ledger, today=None, lanes=None):
     """Everything the coordinator and owner need, per milestone, in roadmap order."""
-    import adr as adr_mod
+    import decision as dec
     today = today or date.today()
     issues = {i["number"]: i for i in data["issues"]}
     nodes = [n for n in r["nodes"].values() if not n.get("container")]
-    waiting = adr_mod.waiting(r)
-    proposed = {a["num"]: a for a in adrs if a["status"] == "proposed"}
+    undecided = {x["id"]: x for x in decisions if dec.state_of(x) in dec.UNDECIDED}
+    waiting = dec.waiting(r, list(undecided))
     per_week = throughput(ledger, today)
     n_lanes = max(1, len(lanes or r["activeLanes"] or [1]))
     days_per_ticket_per_lane = (7 * n_lanes / per_week) if per_week else None
@@ -242,19 +242,19 @@ def status(rm, r, data, adrs, prod_versions, ledger, today=None, lanes=None):
                           "in_progress": sum(n["status"] == "in-progress" for n in en),
                           "ready": sum(n["ready"] for n in en),
                           "blocked": sum(n["status"] == "todo" and not n["ready"] for n in en)})
-        decisions = []
+        holding = []
         for num, w in waiting.items():
             hit = ids & set(w["all"])
-            if hit and num in proposed:
-                decisions.append({"adr": f"ADR-{num}", "title": proposed[num]["title"], "blocks": len(hit)})
-        decisions.sort(key=lambda d: -d["blocks"])
+            if hit:
+                holding.append({"id": num, "title": undecided[num]["title"], "blocks": len(hit)})
+        holding.sort(key=lambda d: (-d["blocks"], d["id"]))
         chain = max((n["depth"] for n in nd), default=0)
         forecast = None
         movable = any(n["ready"] or n["status"] == "in-progress" for n in nd)
         if not nd:
             state = "complete" if mine else "empty"
-        elif decisions and not movable:
-            state = "waiting on " + ", ".join(d["adr"] for d in decisions)
+        elif holding and not movable:
+            state = "waiting on " + ", ".join(d["id"] for d in holding)
         elif days_per_ticket_per_lane:
             days = max(cumulative / per_week * 7, chain * days_per_ticket_per_lane)
             forecast = (today + timedelta(days=round(days))).isoformat()
@@ -270,7 +270,7 @@ def status(rm, r, data, adrs, prod_versions, ledger, today=None, lanes=None):
                     "chain": chain, "in_production": len(in_prod), "on_staging": len(on_staging),
                     "releases": [v if v in prod_v else f"{v} (staging)"
                                  for v in sorted({release_of(n) for n in mine if release_of(n)})],
-                    "epics": epics, "decisions": decisions, "top_blockers": top,
+                    "epics": epics, "decisions": holding, "top_blockers": top,
                     "forecast": forecast, "state": state})
     titles = [m["title"] for m in rm]
     planned_epics = {e["key"] for m in rm for e in m["epics"]}
@@ -309,7 +309,7 @@ def render_status(s):
                        f"{e['in_progress']} | {e['ready']} | {e['blocked']} |")
         if m["decisions"]:
             out += ["", "**Decisions holding it up:** " + "; ".join(
-                f"{d['adr']} {d['title']} (blocks {d['blocks']})" for d in m["decisions"])]
+                f"{d['id']} {d['title']} (blocks {d['blocks']})" for d in m["decisions"])]
         if m["top_blockers"]:
             out.append(f"**Biggest blockers:** {', '.join(m['top_blockers'])}")
     if s["unplanned"]:
@@ -365,10 +365,10 @@ def main(argv=None):
             p["applied"] = apply_sync(gh, t, p)
         print(json.dumps(p, indent=2, ensure_ascii=False))
     elif a.cmd == "status":
-        import adr as adr_mod, release as rel, work_queue
+        import decision as dec, release as rel, work_queue
         lanes = [l.strip() for l in (a.lanes or "").split(",") if l.strip()] or None
         r, data = work_queue.compute(a.repo, lanes, data_path=a.data)
-        adrs = adr_mod.scan(adr_mod.adr_dir(cfg, root)[0])
+        adrs = dec.scan(root, cfg)
         rc = {**rel.DEFAULT_RELEASE, **(cfg.get("release") or {})}
         prod_v = [rel.vstr(v, rc["tag_prefix"]) for v in rel.parse_tags(gh.tags(), rc["tag_prefix"])[0]]
         s = status(rm, r, data, adrs, prod_v, load_ledger(sd), lanes=lanes)
