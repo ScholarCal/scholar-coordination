@@ -1,6 +1,6 @@
 # The work queue (dependency DAG)
 
-`scripts/work_queue.py` answers one question: what should each lane pick up next? It reads stories and their dependencies, works out what is done from GitHub, and ranks what is ready. It never writes to GitHub.
+`scripts/work_queue.ts` answers one question: what should each lane pick up next? It reads stories and their dependencies, works out what is done from GitHub, and ranks what is ready. It never writes to GitHub.
 
 ## Where stories come from (`config.queue.source`)
 
@@ -62,7 +62,7 @@ Ready items are sorted by:
 
 ## Reading the issue tracker
 
-In issues mode, the planner reads everything `tracker.py` writes, so the plan always matches GitHub:
+In issues mode, the planner reads everything `tracker.ts` writes, so the plan always matches GitHub:
 
 | Tracker writes | Planner uses it as |
 |---|---|
@@ -81,7 +81,7 @@ These are on by default in issues mode and can be switched with `queue.milestone
 - **Ranking:** milestones are ordered by due date, then title. Ready work is ranked by milestone first, then by the rules above.
 - **Blockers move up:** a ticket inherits the earliest milestone of anything it transitively blocks. An M2 ticket that an M1 story waits on is therefore planned as M1 work.
 - **Report:** the report gains a **Milestones** table with done/total, in progress, ready, blocked, and the longest chain left.
-- **Focus:** `--milestone M1` (in `work_queue.py` and `tracker.py next`) queues only that milestone's tickets and their transitive blockers. "M1" matches "M1 — Foundation".
+- **Focus:** `--milestone M1` (in `work_queue.ts` and `tracker.ts next`) queues only that milestone's tickets and their transitive blockers. "M1" matches "M1 — Foundation".
 - **Dependencies:** `Depends on: milestone:M1` waits for every ticket in that milestone.
 
 ## Flags

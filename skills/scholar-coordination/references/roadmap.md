@@ -1,16 +1,16 @@
-# The roadmap (`scripts/roadmap.py`)
+# The roadmap (`scripts/roadmap.ts`)
 
 The roadmap is the top of the plan. Everything else hangs from it:
 
 ```
 docs/roadmap.md ──sync──▶ GitHub milestones (due date, goal) ──▶ epic issues (type:epic, epic:<key>, lane)
-      │                                                               └─▶ stories ─▶ tasks   (tracker.py)
+      │                                                               └─▶ stories ─▶ tasks   (tracker.ts)
       │ milestone order                                                     │ Depends on: #N / ADR-NNNN / milestone:
       ▼                                                                     ▼
-work_queue.py ranks ready work by roadmap milestone ◀── status labels, claims ── sessions (tracker.py next)
+work_queue.ts ranks ready work by roadmap milestone ◀── status labels, claims ── sessions (tracker.ts next)
       │                                                     ▲
-      ▼                                                     │ ADR-NNNN accepted (adr.py)
-roadmap.py status ◀── release:vX.Y.Z labels + tags ◀── release.py (staging rc → production)
+      ▼                                                     │ ADR-NNNN accepted (adr.ts)
+roadmap.ts status ◀── release:vX.Y.Z labels + tags ◀── release.ts (staging rc → production)
 ```
 
 ## The file (`roadmap.path`, default `docs/roadmap.md`)
@@ -29,7 +29,7 @@ Free text becomes the epic issue's description.
 
 - **Order:** milestones appear in delivery order. That order ranks work in the planner, even ahead of due dates.
 - **Comments:** text inside `<!-- -->` is ignored.
-- **Check:** `roadmap.py check` reports format problems.
+- **Check:** `roadmap.ts check` reports format problems.
 
 ## Commands
 
@@ -60,9 +60,9 @@ A summary table, plus one section per milestone in roadmap order:
 
 ## The coordinator's roadmap rhythm
 
-1. **Planning with the owner:** edit `docs/roadmap.md`, commit it on the integration branch, then run `roadmap.py sync`, check the plan, and run `sync --apply`.
-2. **Break each new epic into stories and tasks** with `tracker.py story`/`task`. A story that needs a decision first gets a decision record (`decision.py new BDR …`) and `--depends BDR-NNN`.
-3. **Weekly, at sprint end and before each release:** run `roadmap.py status`.
+1. **Planning with the owner:** edit `docs/roadmap.md`, commit it on the integration branch, then run `roadmap.ts sync`, check the plan, and run `sync --apply`.
+2. **Break each new epic into stories and tasks** with `tracker.ts story`/`task`. A story that needs a decision first gets a decision record (`decision.ts new BDR …`) and `--depends BDR-NNN`.
+3. **Weekly, at sprint end and before each release:** run `roadmap.ts status`.
    - **At risk:** re-plan. Cut scope, move an epic to a later milestone in the file and re-sync, open a lane, or chase the decisions holding it up.
    - **Drift:** resolve it by putting the item on the roadmap or closing it.
 4. **For the owner:** publish `status` as a page they can read; the `--json` output carries the data.

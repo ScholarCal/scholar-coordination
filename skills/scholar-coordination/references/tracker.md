@@ -1,4 +1,4 @@
-# Ticket tracking (`scripts/tracker.py`)
+# Ticket tracking (`scripts/tracker.ts`)
 
 Tickets are GitHub issues, and the state of every ticket lives in its labels, so `gh issue list --label …` and the issue sidebar always show the truth. Every change also leaves a comment on the issue, which serves as the audit trail and the claim lock.
 
@@ -28,7 +28,7 @@ Tickets are GitHub issues, and the state of every ticket lives in its labels, so
 | `<project>-NN` | the claiming session: present only while the ticket is in-progress, testing, blocked or merging |
 | `status:<state>` | exactly one per issue |
 | `size:S\|M\|L`, `priority:pN` | scheduling inputs |
-| `release:vX.Y.Z` | the release a ticket shipped in (set by `release.py staging`) |
+| `release:vX.Y.Z` | the release a ticket shipped in (set by `release.ts staging`) |
 
 The body of each story or task carries `Parent: #N` and `Depends on: …` lines. The DAG reads them, and they also link the issue as a GitHub sub-issue.
 
@@ -42,12 +42,12 @@ The body of each story or task carries `Parent: #N` and `Depends on: …` lines.
 | blocked | session (`--note` required) | kept | open |
 | merging | session (`--pr`) | kept | open |
 | merged | coordinator | released | closed if `close_on` = merged |
-| staging | coordinator (`release.py staging`) | released | closed if `close_on` ≤ staging |
-| deployed | coordinator (`release.py prod`, or `tracker.py deployed`) | released | closed if `close_on` ≤ deployed |
+| staging | coordinator (`release.ts staging`) | released | closed if `close_on` ≤ staging |
+| deployed | coordinator (`release.ts prod`, or `tracker.ts deployed`) | released | closed if `close_on` ≤ deployed |
 | done | coordinator, after review | released | closed |
 | cancelled | coordinator | released | closed as not planned |
 
-Allowed moves are defined in `TRANSITIONS` in `tracker.py`. A move outside them is refused unless you pass `--force`. An issue with no status label counts as todo while it is open, and done once it is closed.
+Allowed moves are defined in `TRANSITIONS` in `tracker.ts`. A move outside them is refused unless you pass `--force`. An issue with no status label counts as todo while it is open, and done once it is closed.
 
 How the DAG reads these states:
 - merged, staging, deployed, done and cancelled count as **done**;
@@ -71,6 +71,6 @@ How the DAG reads these states:
 
 ## Retrying a failed ticket
 
-Use `tracker.py --session 01 fail 42 --lane codex-2 --note "Tests still fail on the empty case"` for a failed attempt. Use the actual lane that ran the job. The holder or coordinator can do this. It releases the claim, records the handoff in issue comments, replaces the `attempt:N` and `failed-lane:LABEL` labels, and appends a failure to the ledger. A normal release does not increment the failure count.
+Use `tracker.ts --session 01 fail 42 --lane codex-2 --note "Tests still fail on the empty case"` for a failed attempt. Use the actual lane that ran the job. The holder or coordinator can do this. It releases the claim, records the handoff in issue comments, replaces the `attempt:N` and `failed-lane:LABEL` labels, and appends a failure to the ledger. A normal release does not increment the failure count.
 
-The next queue export reads these labels automatically. To preview a retry directly, use `route.py M:feature:ui --attempt 1 --previous-lane codex-2 --json`. Gemini starts get two Codex attempts before Claude. Codex starts get one more Codex attempt on another lane before Claude.
+The next queue export reads these labels automatically. To preview a retry directly, use `route.ts M:feature:ui --attempt 1 --previous-lane codex-2 --json`. Gemini starts get two Codex attempts before Claude. Codex starts get one more Codex attempt on another lane before Claude.

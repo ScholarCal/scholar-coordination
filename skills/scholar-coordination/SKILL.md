@@ -16,7 +16,7 @@ STATE=~/.claude/projects/<slug>/metrics     # slug = absolute repo path with eve
 ~/.claude/projects/<slug>/memory/review-patterns.md   recurring PR defects (linked from every brief)
 ```
 
-Find STATE with `python3 -I ${CLAUDE_SKILL_DIR}/scripts/state_dir.py`. If it prints `missing`, run **Setup** first. Below, `RM`, `TR`, `WQ`, `DEC` and `REL` mean `python3 -I ${CLAUDE_SKILL_DIR}/scripts/` + `roadmap.py`, `tracker.py`, `work_queue.py`, `decision.py` and `release.py`.
+Use Node.js 22.18+ to run the scripts directly. Find STATE with `node ${CLAUDE_SKILL_DIR}/scripts/state_dir.ts`. If it prints `missing`, run **Setup** first. Below, `RM`, `TR`, `WQ`, `DEC` and `REL` mean `node ${CLAUDE_SKILL_DIR}/scripts/` + `roadmap.ts`, `tracker.ts`, `work_queue.ts`, `decision.ts` and `release.ts`.
 
 ## How it fits together
 
@@ -31,7 +31,7 @@ The plugin repo's `docs/USER_GUIDE.md` walks through a demo project with the rea
 
 ## Setup (once per project)
 
-1. `bash ${CLAUDE_SKILL_DIR}/scripts/init.sh [repo_path]` creates STATE from the skill's `templates/` and never overwrites existing files.
+1. `node ${CLAUDE_SKILL_DIR}/scripts/init.ts [repo_path]` creates STATE from the skill's `templates/` and never overwrites existing files.
 2. Fill in `config.json`:
    - **`integration_branch`**
    - **`queue`:** where stories and their dependencies live. See `references/queue.md`.
@@ -104,7 +104,7 @@ todo → in-progress → testing → merging ──(coordinator)──→ merged
 - **stale claims** (no update within `tracker.stale_hours`): chase that session, or `TR release N`;
 - **needs fixing:** two status labels, two claimants, `in-progress` with no session, closed-but-active.
 
-**4. Route.** Work out the ticket type `size:kind:stack` (see `references/metrics.md`), then run `python3 -I ${CLAUDE_SKILL_DIR}/scripts/route.py <type> [--issue N]`. Pass the model it prints as `model` when you start the session's agent. It applies overrides, stack floors, size defaults and the 10% exploration sample. In the brief, include the worker session protocol above and the output of `DEC for-ticket N` as required reading. A ticket that names an unapproved decision shouldn't be claimed; the planner keeps it blocked.
+**4. Route.** Work out the ticket type `size:kind:stack` (see `references/metrics.md`), then run `node ${CLAUDE_SKILL_DIR}/scripts/route.ts <type> [--issue N]`. Pass the model it prints as `model` when you start the session's agent. It applies overrides, stack floors, size defaults and the 10% exploration sample. In the brief, include the worker session protocol above and the output of `DEC for-ticket N` as required reading. A ticket that names an unapproved decision shouldn't be claimed; the planner keeps it blocked.
 
 **5. Review and merge yourself.** A CI-watcher agent (`ci_watcher` model) watches CI and reports `#N ready (head <sha>)`. It never merges. You review that head. First run `DEC check --pr P` (add `--coordinator` for your own decision PRs). It fails when the PR relies on a missing or unapproved decision, or changes a record's status. Then check the diff against the Decision section of each record it follows:
 - **Defect:** send it back with `TR status N in-progress --note "…"` (or `testing`), and count a review round.
@@ -125,16 +125,16 @@ Sub-agent merges get flagged as "Merge Without Review". Known pins and infra fla
 - **No release flow:** go straight from merged to done.
 - **Parts:** a story whose PR title says "part A" or similar isn't done until its last part merges.
 
-**8. Log.** When a session finishes a ticket, append a `session` row. When its PR merges, append a `ticket` row (schemas in `references/metrics.md`). For a session's cost, run `python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage.py <transcript .jsonl> [--since --until]`.
+**8. Log.** When a session finishes a ticket, append a `session` row. When its PR merges, append a `ticket` row (schemas in `references/metrics.md`). For a session's cost, run `node ${CLAUDE_SKILL_DIR}/scripts/usage.ts <transcript .jsonl> [--since --until]`.
 
 **9. Learn.** If a review comment comes up a second time, add it to `review-patterns.md` with the PR numbers. If it is really a standing rule, write it as a decision record instead (ADR for technical rules, ODR for process).
 
 ## Sprint end (Sunday)
 
-Run `DEC review` and act on it. Run `RM status` and include its summary table in the sprint report. Then run `python3 -I ${CLAUDE_SKILL_DIR}/scripts/sprint.py` and check what it suggests. It also flags estimate misses and tickets whose `reverted_7d` hasn't been set yet. Fill those in (was the PR reverted, or did a later PR fix a defect it introduced?), then run it again. If you accept the suggestions, add `--apply` to write the overrides to `routing.json`. Write `sprints/<YYYY-Www>.md` with the numbers behind every change and the estimate notes for the planner.
+Run `DEC review` and act on it. Run `RM status` and include its summary table in the sprint report. Then run `node ${CLAUDE_SKILL_DIR}/scripts/sprint.ts` and check what it suggests. It also flags estimate misses and tickets whose `reverted_7d` hasn't been set yet. Fill those in (was the PR reverted, or did a later PR fix a defect it introduced?), then run it again. If you accept the suggestions, add `--apply` to write the overrides to `routing.json`. Write `sprints/<YYYY-Www>.md` with the numbers behind every change and the estimate notes for the planner.
 
 ## Defaults
 
 Opus coordinates, plans, designs, reviews, merges and closes. Sonnet watches CI and takes L tickets plus anything touching sec, db or money. Haiku takes S and M tickets and helpers. The point is cost: long-running Opus lanes are expensive, mostly in cache reads and writes, so every downgrade needs evidence from the ledger. Change a project's table only through the sprint rules or an explicit owner decision.
 
-**Legacy ADR folders.** A project with a `docs/adr/NNNN-slug.md` folder keeps it. Those ADRs (`ADR-0051`, four digits) appear in the registry and gate work in the same way. `adr.py` still manages them, and `DEC status` delegates to it.
+**Legacy ADR folders.** A project with a `docs/adr/NNNN-slug.md` folder keeps it. Those ADRs (`ADR-0051`, four digits) appear in the registry and gate work in the same way. `adr.ts` still manages them, and `DEC status` delegates to it.
