@@ -1,8 +1,8 @@
-# Lane worker contract (Codex)
+# Lane worker contract (Gemini)
 
 You are a worker lane on this repository. Your session number comes from your worktree folder (`<project>-NN` -> `NN`) or `$LANE_SESSION`. Hold one active ticket at a time.
 
-Run coordinator scripts with `python3 -I <scripts>/<script>.py` (where `<scripts>` is the lane-coordinator `scripts/` directory, e.g. `~/.claude/skills/lane-coordinator/scripts` or the path in your brief).
+Run coordinator scripts with `python3 -I <scripts>/<script>.py` (where `<scripts>` is the scholar-coordination `scripts/` directory, e.g. `~/.claude/skills/scholar-coordination/scripts` or the path in your brief).
 
 ## Hard rules
 

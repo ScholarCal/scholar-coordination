@@ -1,6 +1,8 @@
-# lane-coordinator
+# scholar-coordination
 
-A Claude Code plugin for running a repository as **one coordinator plus parallel worker lanes**, with one ticket per lane.
+Coordinate any number of Claude, Codex and Gemini accounts across your machines. Give each account on each machine a lane, route ready tickets to those lanes, and keep review and merge decisions with the coordinator.
+
+Based on [engineeringwiththeo/lane-coordinator](https://github.com/engineeringwiththeo/lane-coordinator) (MIT).
 
 - **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.py sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.py status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
 - **Ticket tracking.** Milestone → epic → story → task as GitHub issues (stories and tasks are linked as sub-issues). Each ticket has one `status:*` label: todo, in-progress, testing, blocked, merging, merged, staging, deployed, done or cancelled. Sessions claim tickets with a `<project>-NN` tag; claims are race-safe and a session holds one ticket at a time. Only the coordinator merges and closes, and a session cleans up its worktree after its ticket merges.
@@ -21,11 +23,11 @@ Plugins installed at user scope are shared by the terminal CLI, the Claude Deskt
 
 | Where | How |
 |---|---|
-| Terminal | `claude plugin marketplace add engineeringwiththeo/lane-coordinator`, then `claude plugin install lane-coordinator@engineeringwiththeo`, or `/plugin` inside `claude` |
-| VS Code extension | type `/plugins` in the prompt box. In **Marketplaces**, add `engineeringwiththeo/lane-coordinator`; in **Plugins**, install `lane-coordinator` |
+| Terminal | `claude plugin marketplace add ethanrxla/scholar-coordination`, then `claude plugin install scholar-coordination@ethanrxla`, or `/plugin` inside `claude` |
+| VS Code extension | type `/plugins` in the prompt box. In **Marketplaces**, add `ethanrxla/scholar-coordination`; in **Plugins**, install `scholar-coordination` |
 | Claude Desktop (Code tab) | **+** next to the prompt → **Add plugins** → add the marketplace and install |
 
-Update with `claude plugin update lane-coordinator@engineeringwiththeo`, or from the same plugin screens.
+Update with `claude plugin update scholar-coordination@ethanrxla`, or from the same plugin screens.
 
 The terminal `claude` command doesn't come with Claude Desktop or the VS Code extension. To get it, use one of:
 
@@ -33,14 +35,34 @@ The terminal `claude` command doesn't come with Claude Desktop or the VS Code ex
 - `brew install --cask claude-code`: Homebrew, stable channel; use `claude-code@latest` for every release. Update with `brew upgrade`;
 - `npm install -g @anthropic-ai/claude-code@latest`: needs Node 22+.
 
+### Codex and Gemini
+
+Clone this repo and run the following from its root. Replace the paths with your main project checkout and a worker worktree. Repeat the second command for each worker.
+
+```sh
+bash skills/scholar-coordination/scripts/init.sh /path/to/project
+bash skills/scholar-coordination/scripts/init.sh --lane /path/to/worktree
+```
+
+Codex reads `AGENTS.md` and Gemini reads `GEMINI.md`. The installer preserves existing files. If you already have instructions, merge the relevant [worker contract](skills/scholar-coordination/templates/) by hand. Give each worker the absolute scripts path in its brief.
+
+## Schedule it on ScholarCal
+
+You can put every dispatched job on a [ScholarCal](https://scholarcal.com) calendar.
+The runner creates events through the public API when it sends work.
+ScholarCal device agents can also receive jobs through MCP.
+Calendar events and device delivery are independent and optional.
+Configure the integration in `config.json` and select a transport per lane in `routing.json`.
+See the [runner setup](skills/scholar-coordination/references/runner.md) for details.
+
 ## Using it in a project
 
-The skill loads by itself when you talk about lanes, tickets, the roadmap, ADRs or releases. You can also call it directly as **`/lane-coordinator:lane-coordinator`**.
+The skill loads by itself when you talk about lanes, tickets, the roadmap, ADRs or releases. You can also call it directly as **`/scholar-coordination:scholar-coordination`**.
 
 **1. Set up (once), in a Claude Code session opened at the repo's main checkout.** This session is the coordinator, session 00:
 
 ```
-/lane-coordinator:lane-coordinator set up lanes here
+/scholar-coordination:scholar-coordination set up lanes here
 ```
 
 Claude then:
@@ -86,23 +108,23 @@ Claude stays on coordination (planning, briefs, decision records, risky reviews,
 To set up a Codex or Gemini worker lane, copy `AGENTS.md` and `GEMINI.md` into its worktree:
 
 ```
-bash skills/lane-coordinator/scripts/init.sh --lane ../<project>-03
+bash skills/scholar-coordination/scripts/init.sh --lane ../<project>-03
 ```
 
 Open the lane worktree in Codex or Gemini — it reads `AGENTS.md` or `GEMINI.md` automatically — and ask it to "pick up the next ticket". It follows the same worker contract (`claim` → `testing` → draft PR → `merging` → report `#N ready (head <sha>)` → `cleanup` after merge), never merges or force-pushes, and stops with `CONTINUE NEEDED: <what remains>` if it runs low on usage or time.
 
 ## Scripts
 
-All scripts are in `skills/lane-coordinator/scripts/` and use only the Python 3 standard library.
+All scripts are in `skills/scholar-coordination/scripts/` and use only the Python 3 standard library.
 
 | Script | Use |
 |---|---|
-| `roadmap.py <init\|check\|sync [--apply]\|status>` | The plan: sync milestones and epics to GitHub, and the per-milestone status and forecast. See [references/roadmap.md](skills/lane-coordinator/references/roadmap.md). |
-| `tracker.py <setup\|epic\|story\|task\|claim\|next\|status\|release\|mine\|board\|deployed\|cleanup>` | Create and move tickets, claim work, see the board. See [references/tracker.md](skills/lane-coordinator/references/tracker.md). |
-| `decision.py <init\|new\|status\|list\|index\|pending\|review\|for-ticket\|check --pr N>` | The decision registry: draft and record BDR/PDR/ADR/ODR decisions, rank what's blocking work, lifecycle upkeep, briefs and the review gate. See [references/decisions.md](skills/lane-coordinator/references/decisions.md). |
-| `adr.py …` | Legacy `docs/adr/NNNN-slug.md` folders. See [references/adr.md](skills/lane-coordinator/references/adr.md). |
-| `release.py <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/lane-coordinator/references/release.md). |
-| `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/lane-coordinator/references/queue.md). |
+| `roadmap.py <init\|check\|sync [--apply]\|status>` | The plan: sync milestones and epics to GitHub, and the per-milestone status and forecast. See [references/roadmap.md](skills/scholar-coordination/references/roadmap.md). |
+| `tracker.py <setup\|epic\|story\|task\|claim\|next\|status\|release\|mine\|board\|deployed\|cleanup>` | Create and move tickets, claim work, see the board. See [references/tracker.md](skills/scholar-coordination/references/tracker.md). |
+| `decision.py <init\|new\|status\|list\|index\|pending\|review\|for-ticket\|check --pr N>` | The decision registry: draft and record BDR/PDR/ADR/ODR decisions, rank what's blocking work, lifecycle upkeep, briefs and the review gate. See [references/decisions.md](skills/scholar-coordination/references/decisions.md). |
+| `adr.py …` | Legacy `docs/adr/NNNN-slug.md` folders. See [references/adr.md](skills/scholar-coordination/references/adr.md). |
+| `release.py <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/scholar-coordination/references/release.md). |
+| `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
 | `init.sh [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
 | `route.py <size:kind:stack> [--issue N]` | Print the model for a ticket. `--role helper` prints a role's model. |
 | `sprint.py [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |

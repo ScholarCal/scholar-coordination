@@ -40,7 +40,7 @@ Rules:
 
 ## Who gets a ticket (routing)
 
-Tickets are keyed `size:kind:stack` (lane-coordinator's existing scheme).
+Tickets are keyed `size:kind:stack` (scholar-coordination's existing scheme).
 
 1. `kind` is `research`, `docs`, `test`, `spike` or `review-first-pass` → **Gemini**.
 2. `stack` is `sec`, `db`, `money` (or touches auth, migrations, payments) → **Codex**, and **Claude reviews the diff** before merge. Never Gemini.
@@ -86,7 +86,7 @@ Only the coordinator (Claude/Hermes) merges, after CI is green; risky stacks als
 ## How the pieces fit
 
 ```
-lane-coordinator (this fork)  →  tickets, routing, ledger, decision records
+scholar-coordination (this fork)  →  tickets, routing, ledger, decision records
         │  work_queue.py --json  +  route.py
         ▼
 lc_dispatch (adapter)         →  turns "ticket → lane" into jobs

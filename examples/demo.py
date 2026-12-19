@@ -9,7 +9,7 @@ import json, os, re, shutil, subprocess, sys, tempfile
 from datetime import date, datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, "skills", "lane-coordinator", "scripts")
+SCRIPTS = os.path.join(ROOT, "skills", "scholar-coordination", "scripts")
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 TEMPLATE = os.path.join(ROOT, "docs", "guide", "USER_GUIDE.template.md")

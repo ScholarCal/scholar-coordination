@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL = os.path.abspath(os.path.join(HERE, "..", "skills", "lane-coordinator"))
+SKILL = os.path.abspath(os.path.join(HERE, "..", "skills", "scholar-coordination"))
 INIT = os.path.join(SKILL, "scripts", "init.sh")
 TEMPLATES = os.path.join(SKILL, "templates")
 

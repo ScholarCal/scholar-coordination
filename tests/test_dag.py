@@ -1,7 +1,7 @@
 """Unit tests for the DAG work queue. Run: python3 -I -m unittest discover -s tests (from the repo root)."""
 import json, os, subprocess, sys, tempfile, unittest
 
-SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "lane-coordinator", "scripts")
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "scholar-coordination", "scripts")
 sys.path.insert(0, SCRIPTS)
 import dag  # noqa: E402
 

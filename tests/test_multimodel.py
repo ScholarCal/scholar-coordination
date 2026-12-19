@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/lane-coordinator/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/scholar-coordination/scripts"
 sys.path.insert(0, str(SCRIPTS))
 from common import route_ticket, TIERS
 

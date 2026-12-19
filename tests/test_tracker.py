@@ -3,7 +3,7 @@ import os, subprocess, sys, tempfile, unittest
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "skills", "lane-coordinator", "scripts"))
+sys.path.insert(0, os.path.join(HERE, "..", "skills", "scholar-coordination", "scripts"))
 sys.path.insert(0, HERE)
 import dag  # noqa: E402
 import tracker as tr  # noqa: E402
