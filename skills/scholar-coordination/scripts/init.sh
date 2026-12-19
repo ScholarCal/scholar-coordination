@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scaffold lane-coordinator state for a repo, or worker contract files for a lane worktree.
+# Scaffold scholar-coordination state for a repo, or worker contract files for a lane worktree.
 # Never overwrites existing files.
 # Usage: bash init.sh [repo_path]
 #        bash init.sh --lane <worktree-path> [repo_path]

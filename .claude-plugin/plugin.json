@@ -1,13 +1,13 @@
 {
-  "name": "lane-coordinator",
+  "name": "scholar-coordination",
   "version": "0.9.0",
-  "description": "Run a repo as an Opus coordinator with parallel worker sessions, driven by a roadmap: milestones and epics synced to GitHub, ticket tracking (story/task, status workflow, session claims), a dependency-DAG planner, a decision registry (business, product, technical and operational records with a full lifecycle) that gates work and review, periodic releases to staging and production, per-milestone status with forecasts, model routing and a cost ledger.",
+  "description": "Coordinate Claude, Codex and Gemini accounts across machines with parallel worker sessions, driven by a roadmap: milestones and epics synced to GitHub, ticket tracking (story/task, status workflow, session claims), a dependency-DAG planner, a decision registry (business, product, technical and operational records with a full lifecycle) that gates work and review, periodic releases to staging and production, per-milestone status with forecasts, model routing and a cost ledger.",
   "author": {
-    "name": "engineeringwiththeo",
-    "url": "https://github.com/engineeringwiththeo"
+    "name": "ethanrxla",
+    "url": "https://github.com/ethanrxla"
   },
-  "homepage": "https://github.com/engineeringwiththeo/lane-coordinator",
-  "repository": "https://github.com/engineeringwiththeo/lane-coordinator",
+  "homepage": "https://github.com/ethanrxla/scholar-coordination",
+  "repository": "https://github.com/ethanrxla/scholar-coordination",
   "license": "MIT",
   "keywords": [
     "adr",

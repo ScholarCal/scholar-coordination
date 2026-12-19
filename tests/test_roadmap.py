@@ -3,7 +3,7 @@ import json, os, subprocess, sys, tempfile, unittest
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(HERE, "..", "skills", "lane-coordinator", "scripts")
+SCRIPTS = os.path.join(HERE, "..", "skills", "scholar-coordination", "scripts")
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, HERE)
 import adr  # noqa: E402

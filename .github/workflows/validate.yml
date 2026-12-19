@@ -15,11 +15,11 @@ jobs:
         run: python3 -I examples/demo.py --check
       - name: Script smoke test
         run: |
-          S=skills/lane-coordinator/scripts
+          S=skills/scholar-coordination/scripts
           git config --global init.defaultBranch main
           mkdir -p /tmp/demo && git -C /tmp/demo init -q
           bash $S/init.sh /tmp/demo
-          python3 -I $S/route.py M:feature:db --repo /tmp/demo | grep -q 'model=claude-sonnet'
+          python3 -I $S/route.py M:feature:db --repo /tmp/demo | grep -q 'provider=codex model=codex review=claude'
           python3 -I $S/route.py S:bug:ui --issue 120 --repo /tmp/demo | grep -q 'explore=false'
           python3 -I $S/sprint.py --repo /tmp/demo
           echo '{"issues":[],"prs":[]}' > /tmp/snap.json

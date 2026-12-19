@@ -2,7 +2,7 @@
 import os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "skills", "lane-coordinator", "scripts"))
+sys.path.insert(0, os.path.join(HERE, "..", "skills", "scholar-coordination", "scripts"))
 sys.path.insert(0, HERE)
 import release as rel  # noqa: E402
 import tracker as tr  # noqa: E402

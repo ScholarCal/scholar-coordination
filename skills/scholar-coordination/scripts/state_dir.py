@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print this repo's lane-coordinator state dir, or 'missing <path>' if not set up.
+"""Print this repo's scholar-coordination state dir, or 'missing <path>' if not set up.
 
 Usage: python3 -I state_dir.py [repo_path]
 """
