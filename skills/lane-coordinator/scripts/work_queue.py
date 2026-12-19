@@ -21,7 +21,7 @@ rest, merged-but-open issues, unparsed dependencies and cycles. Read-only on Git
 import json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dag
-from common import load_json, repo_root, route_ticket, state_dir
+from common import attempts, load_json, repo_root, route_ticket, state_dir
 
 
 def arg(name):
@@ -81,12 +81,18 @@ def ticket_type(node, issue):
     return f"{node['size'] or 'M'}:{kind}:{stack or '?'}"
 
 
+def route_node(node, issue, routing):
+    labels = issue["labels"] if issue else []
+    previous = next((l.split(":", 1)[1] for l in labels if l.startswith("failed-lane:")), None)
+    return route_ticket(routing, ticket_type(node, issue), attempt=attempts(labels), previous=previous)
+
+
 def model_hint(node, issue, routing):
     if not node["size"]:
         return "model ? (no size)"
     t = ticket_type(node, issue)
     stack = not t.endswith(":?")
-    result = route_ticket(routing, t)
+    result = route_node(node, issue, routing)
     model = result["lane"] if "lanes" in routing else result["model"]
     return f"{t} → {model}" + ("" if stack else " (check stack floor)")
 
@@ -188,10 +194,12 @@ def jobs(r, data, routing, cfg, root, lanes=None):
     for node in sorted(ready, key=dag.score_key):
         key = node["id"]
         issue = issues.get(node["issue"], {})
-        result = route_ticket(routing, ticket_type(node, issue))
+        result = route_node(node, issue, routing)
         contract = "GEMINI.md" if result["provider"] == "gemini" else "AGENTS.md"
         body = issue.get("body") or briefs.get(key, "")
         prompt = f"{key} {node['title']}\n{body}".rstrip() + f"\n\nFollow {contract} in your worktree."
+        if attempts(issue.get("labels", [])):
+            prompt += " Read the previous failure notes in the ticket comments before retrying."
         if result.get("review"):
             prompt += f" Review required before merge: {result['review']}."
         yield dict(key=key, repo=repo, branch="work/" + key.lstrip("#"), lane=result["lane"],

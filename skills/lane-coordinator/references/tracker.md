@@ -68,3 +68,9 @@ How the DAG reads these states:
 2. Fetches.
 3. Then either detaches the worktree at `origin/<integration_branch>` and deletes the local branch, which suits long-lived lane worktrees, or with `--remove` deletes the worktree entirely.
 4. It never removes the main checkout.
+
+## Retrying a failed ticket
+
+Use `tracker.py --session 01 fail 42 --lane codex-2 --note "Tests still fail on the empty case"` for a failed attempt. Use the actual lane that ran the job. The holder or coordinator can do this. It releases the claim, records the handoff in issue comments, replaces the `attempt:N` and `failed-lane:LABEL` labels, and appends a failure to the ledger. A normal release does not increment the failure count.
+
+The next queue export reads these labels automatically. To preview a retry directly, use `route.py M:feature:ui --attempt 1 --previous-lane codex-2 --json`. Gemini starts get two Codex attempts before Claude. Codex starts get one more Codex attempt on another lane before Claude.

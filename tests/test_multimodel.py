@@ -21,6 +21,30 @@ class Routing(unittest.TestCase):
             result = route_ticket(self.routing, key, True)
             self.assertEqual((result["provider"], result["review"]), ("codex", "claude"))
 
+    def test_ladder(self):
+        for key, expected in [("S:docs:ui", ["gemini-a", "codex-1", "codex-2", "claude"]),
+                              ("S:docs:sec", ["codex-1", "codex-2", "claude"])]:
+            for count, lane in enumerate(expected):
+                self.assertEqual(route_ticket(self.routing, key, attempt=count)["lane"], lane)
+        from work_queue import route_node
+        issue = {"labels": ["kind:docs", "attempt:2", "failed-lane:codex-2"]}
+        self.assertEqual(route_node({"size": "S"}, issue, self.routing)["lane"], "codex-1")
+
+    def test_sprint_counts_attempts(self):
+        import tempfile
+        import runpy
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as sd, patch("common.state_dir", return_value=sd):
+            root = Path(sd)
+            path = root / "routing.json"
+            path.write_text(json.dumps(self.routing))
+            rows = [dict(kind="ticket", date="2026-12-18", type="M:docs:ui", lane="gemini-a",
+                         first_pass=True, attempt=int(i > 2)) for i in range(5)]
+            (root / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            with patch.object(sys, "argv", ["sprint", "--today", "2026-12-18", "--apply"]), patch("builtins.print"):
+                runpy.run_path(str(SCRIPTS / "sprint.py"))
+            self.assertEqual(json.loads(path.read_text())["overrides"]["M:docs:ui"], "codex-1")
+
     def test_legacy(self):
         routing = {"size_default": {"S": TIERS[1]}}
         self.assertEqual(route_ticket(routing, "S:test:ui", True)["model"], TIERS[0])

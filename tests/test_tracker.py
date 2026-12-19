@@ -39,6 +39,18 @@ class Claims(unittest.TestCase):
         self.gh = FakeGitHub()
         self.gh.seed(1, "Story one", ["type:story", "status:todo"])
 
+    def test_failure_requeues_and_replaces_attempt(self):
+        for count, lane in enumerate(("gemini-a", "codex-2"), 1):
+            tr.claim(self.gh, T, 1, "03")
+            with self.assertRaises(tr.Fail):
+                tr.fail_ticket(self.gh, T, 1, "04", lane, "failed")
+            tr.fail_ticket(self.gh, T, 1, "03", lane, "failed")
+            self.assertEqual(statuses(self.gh, 1), ["status:todo"])
+            labels = self.gh.issue(1)["labels"]
+            self.assertEqual([l for l in labels if l.startswith("attempt:")], [f"attempt:{count}"])
+            self.assertIn(f"failed-lane:{lane}", labels)
+            self.assertNotIn("acme-03", labels)
+
     def test_claim_sets_label_and_status(self):
         r = tr.claim(self.gh, T, 1, "03")
         self.assertTrue(r["claimed"])

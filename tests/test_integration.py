@@ -45,6 +45,25 @@ class TrackerDrivesThePlanner(unittest.TestCase):
     def plan(self, **kw):
         return wq.compute(self.repo, data=wq.data_from_issues(self.gh.issues(state="all")), **kw)[0]
 
+    def test_failure_to_dispatch(self):
+        from unittest.mock import patch
+        import json
+        routing = wq.load_json(os.path.join(wq.state_dir(self.repo), "routing.json"))
+        self.gh.add_labels(self.A, ["kind:docs"])
+        for lane in ("gemini-a", "codex-1", "codex-2", "claude"):
+            data = wq.data_from_issues(self.gh.issues(state="all"))
+            job, = wq.jobs(self.plan(), data, routing, {}, self.repo, ["01"])
+            self.assertEqual(job["lane"], lane)
+            self.assertIn("GEMINI.md" if lane == "gemini-a" else "AGENTS.md", job["prompt"])
+            if lane == "claude":
+                break
+            tr.claim(self.gh, self.t, self.A, "01")
+            with patch.object(tr, "GitHub", return_value=self.gh), patch.object(tr, "detect_repo"), patch("builtins.print"):
+                tr.main(["--repo", self.repo, "--session", "01", "fail", str(self.A),
+                         "--lane", lane, "--note", "red tests"])
+        with open(os.path.join(wq.state_dir(self.repo), "ledger.jsonl")) as fh:
+            self.assertEqual([json.loads(line)["attempt"] for line in fh], [1, 2, 3])
+
     def test_hierarchy_milestones_and_lanes(self):
         r = self.plan()
         n = lambda i: r["nodes"][f"#{i}"]

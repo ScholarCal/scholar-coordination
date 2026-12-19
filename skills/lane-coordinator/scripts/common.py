@@ -85,7 +85,33 @@ def describe(routing, label):
     return dict(lane=label, provider=lane["provider"], model=lane["model"])
 
 
-def route_ticket(routing, ticket_type, explore=False):
+def attempts(labels):
+    return max((int(l[8:]) for l in labels if re.fullmatch(r"attempt:[0-9]+", l)), default=0)
+
+
+def provider_lanes(routing, provider):
+    return [k for k, v in routing["lanes"].items() if v["provider"] == provider]
+
+
+def retry_lane(routing, label, attempt, previous=None):
+    provider = routing["lanes"][label]["provider"]
+    if not attempt or provider == "claude":
+        return label
+    # A Gemini start spends one failure before entering the two Codex rounds.
+    failures = attempt - int(provider == "gemini")
+    if failures >= 2:
+        choices = provider_lanes(routing, "claude")
+    else:
+        choices = provider_lanes(routing, "codex")
+        if failures:
+            exclude = previous or (label if provider == "codex" else next(iter(choices), None))
+            choices = [k for k in choices if k != exclude]
+    if not choices:
+        raise ValueError("no eligible retry lane")
+    return choices[0]
+
+
+def route_ticket(routing, ticket_type, explore=False, attempt=0, previous=None):
     if "lanes" not in routing:
         routed = resolve(routing, ticket_type)
         model = shift(routed, -1) if explore else routed
@@ -105,4 +131,5 @@ def route_ticket(routing, ticket_type, explore=False):
             return PROVIDERS.index(routing["lanes"][key]["provider"])
         if rank(label) < rank(floor):
             label = floor
-    return dict(describe(routing, label), review=review, routed=label, explore=False)
+    target = retry_lane(routing, label, attempt, previous)
+    return dict(describe(routing, target), review=review, routed=label, explore=False)
