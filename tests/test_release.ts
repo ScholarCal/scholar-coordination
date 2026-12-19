@@ -299,3 +299,15 @@ test("Workflow staging_status_rules", () => {
     group.tearDown?.();
   }
 });
+test("release candidates compare numeric version components and deduplicate tags", () => {
+  const tags = [
+    "v2.9.9",
+    "v2.9.9",
+    "v2.10.0-rc.2",
+    "v2.10.0-rc.11",
+    "v2.8.0-rc.15",
+  ];
+  assert.deepEqual(rel.parse_tags(tags)[0], [[2, 9, 9]]);
+  assert.deepEqual(rel.pending_version(tags, "major"), [2, 10, 0]);
+  assert.equal(rel.next_rc(tags, [2, 10, 0]), 12);
+});

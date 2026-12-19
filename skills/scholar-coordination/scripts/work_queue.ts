@@ -14,8 +14,8 @@ import {
   fileHandle,
 } from "./utils.ts";
 import { attempts, route_ticket } from "./common.ts";
-export function read_adrs(root: any, adr_dir: any): any {
-  let adrs: any, d: any, f: any, m: any, fh: any;
+export function read_adrs(root: string, adr_dir: string) {
+  let adrs: Row, d, f, m, fh;
   adrs = {};
   if (!hasValue(adr_dir)) {
     return adrs;
@@ -23,15 +23,15 @@ export function read_adrs(root: any, adr_dir: any): any {
   d = paths.join(root, adr_dir);
   for (f of valuesOf([...valuesOf(fs.readdirSync(d))].sort(compare))) {
     m = new RegExp("^(\\d{4})-.*\\.md$", "").exec(f);
-    if (hasValue(m)) {
+    if (m) {
       fh = fileHandle(paths.join(d, f));
       adrs[m[1]] = dag.adr_status_from_file(fh.read());
     }
   }
   return adrs;
 }
-export function ticket_type(node: any, issue: any): any {
-  let labels: any, kind: any, stack: any;
+export function ticket_type(node: Row, issue: Row) {
+  let labels, kind, stack;
   labels = hasValue(issue) ? issue.labels : [];
   kind =
     valuesOf(labels)
@@ -43,8 +43,8 @@ export function ticket_type(node: any, issue: any): any {
       .map((l: any) => splitOnce(l, ":")[1])[0] ?? null;
   return `${node.size || "M"}:${kind}:${stack || "?"}`;
 }
-export function route_node(node: any, issue: any, routing: any): any {
-  let labels: any, previous: any;
+export function route_node(node: Row, issue: Row, routing: Row) {
+  let labels, previous;
   labels = hasValue(issue) ? issue.labels : [];
   previous =
     valuesOf(labels)
@@ -58,8 +58,8 @@ export function route_node(node: any, issue: any, routing: any): any {
     previous,
   );
 }
-export function model_hint(node: any, issue: any, routing: any): any {
-  let t: any, stack: any, result: any, model: any;
+export function model_hint(node: Row, issue: Row, routing: Row) {
+  let t, stack, result, model;
   if (!hasValue(node.size)) {
     return "model ? (no size)";
   }
@@ -69,8 +69,8 @@ export function model_hint(node: any, issue: any, routing: any): any {
   model = contains(routing, "lanes") ? result.lane : result.model;
   return `${t} → ${model}` + (hasValue(stack) ? "" : " (check stack floor)");
 }
-export function queue_cfg(cfg: any, root: any): any {
-  let q: any, labels_cfg: any, t: any;
+export function queue_cfg(cfg: Row, root: string) {
+  let q, labels_cfg, t;
 
   q = { ...DEFAULT_QUEUE, ...((cfg.queue ?? null) || {}) };
   labels_cfg = Object.fromEntries(
@@ -84,7 +84,7 @@ export function queue_cfg(cfg: any, root: any): any {
   } catch (e: any) {}
   return labels_cfg;
 }
-export function data_from_issues(issues: any, prs: any = []): any {
+export function data_from_issues(issues: Row[], prs: any = []) {
   return {
     issues: valuesOf(issues).map((i: any) => ({
       number: i.number,
@@ -98,8 +98,8 @@ export function data_from_issues(issues: any, prs: any = []): any {
     prs: [...valuesOf(prs)],
   };
 }
-export function models_section(r: any, data: any, routing: any): any {
-  let issues: any, hints: any, a: any, n: any;
+export function models_section(r: Row, data: Row, routing: Row) {
+  let issues, hints, a, n;
   issues = Object.fromEntries(data.issues.map((i: any) => [i.number, i]));
   hints = ["", "## Routed model per next item", ""];
   for (a of valuesOf(r.assignments)) {
@@ -286,7 +286,7 @@ export function jobs(
       if (attempts(issue.labels ?? []))
         prompt +=
           " Read the previous failure notes in the ticket comments before retrying.";
-      if (result.review)
+      if ("review" in result && result.review)
         prompt += " Review required before merge: " + result.review + ".";
       return {
         key,

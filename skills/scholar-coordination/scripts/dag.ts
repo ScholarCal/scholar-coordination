@@ -799,8 +799,8 @@ export function build_queue(
 export function to_json(r: Row) {
   return { ...r, nodes: Object.values(r.nodes) };
 }
-export function _item_line(n: any, model: any = null): any {
-  let extra: any, issue: any, p: any, tail: any;
+export function _item_line(n: Row, model: any = null) {
+  let extra, issue, p, tail;
   extra = [
     hasValue(n.work.partialPrs)
       ? `partly merged #${valuesOf(n.work.partialPrs.map(String)).join(", #")}`
@@ -819,28 +819,28 @@ export function _item_line(n: any, model: any = null): any {
   return `**${n.id}**${issue} ${n.title} · ${n.size || "?"} · ${p} · unblocks ${n.weight}, chain ${n.depth}${tail}`;
 }
 export function render_report(
-  r: any,
-  queue_length: any = 10,
-  blocker_count: any = 15,
-): any {
-  let all_: any,
-    out: any,
-    a: any,
-    n: any,
-    frm: any,
-    busy: any,
-    b: any,
-    lane: any,
-    ids: any,
-    i: any,
-    id_: any,
-    state: any,
-    m: any,
-    g: any,
-    story: any,
-    u: any,
-    c: any,
-    p: any;
+  r: Row,
+  queue_length: number = 10,
+  blocker_count: number = 15,
+) {
+  let all_: Row[],
+    out,
+    a: Row,
+    n,
+    frm,
+    busy,
+    b,
+    lane,
+    ids,
+    i,
+    id_,
+    state,
+    m,
+    g,
+    story,
+    u,
+    c,
+    p;
   all_ = [...Object.values<any>(r.nodes)];
   function count(f: any): any {
     return valuesOf(all_)

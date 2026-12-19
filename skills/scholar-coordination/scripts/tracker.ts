@@ -34,7 +34,7 @@ import {
   load_json,
 } from "./common.ts";
 import { randomUUID } from "node:crypto";
-import { GitHub, detect_repo } from "./ghapi.ts";
+import { type GitHubClient, GitHub, detect_repo } from "./ghapi.ts";
 import { parseCommand, runCli, fail } from "./args.ts";
 
 export const STATUSES = [
@@ -124,8 +124,8 @@ export const DEFAULT_TRACKER = {
   coordinator_session: "00",
 };
 export class Fail extends Error {}
-export function tracker_cfg(cfg: any, root: any): any {
-  let t: any;
+export function tracker_cfg(cfg: Row, root: string) {
+  let t;
   t = { ...DEFAULT_TRACKER, ...((cfg.tracker ?? null) || {}) };
   t.project = t.project || paths.basename(root);
   if (!contains(RANK, t.close_on)) {
@@ -135,14 +135,14 @@ export function tracker_cfg(cfg: any, root: any): any {
   }
   return t;
 }
-export function session_label(t: any, session: any): any {
+export function session_label(t: Row, session: string | number) {
   return interpolate(t.session_label, {
     project: t.project,
     session: String(session).padStart(2, "0"),
   });
 }
-export function session_re(t: any): any {
-  let pat: any;
+export function session_re(t: Row) {
+  let pat;
   pat = escapeRegex(t.session_label).replaceAll(escapeRegex("{project}"), () =>
     escapeRegex(t.project),
   );
@@ -151,8 +151,8 @@ export function session_re(t: any): any {
     "",
   );
 }
-export function infer_session(t: any, cwd: any = null): any {
-  let top: any, m: any;
+export function infer_session(t: Row, cwd: string | null = null) {
+  let top, m;
   if (hasValue(process.env.LANE_SESSION ?? null)) {
     return String(process.env.LANE_SESSION).padStart(2, "0");
   }
@@ -169,10 +169,10 @@ export function infer_session(t: any, cwd: any = null): any {
   m = new RegExp(`^${escapeRegex(t.project)}-(\\d+)$`, "").exec(
     paths.basename(top),
   );
-  return hasValue(m) ? String(m[1]).padStart(2, "0") : "00";
+  return m ? String(m[1]).padStart(2, "0") : "00";
 }
-export function status_of(t: any, issue: any): any {
-  let p: any, found: any;
+export function status_of(t: Row, issue: Row) {
+  let p, found;
   p = t.status_prefix;
   found = issue.labels
     .filter(
@@ -184,8 +184,8 @@ export function status_of(t: any, issue: any): any {
   }
   return issue.state === "open" ? "todo" : "done";
 }
-export function holders(t: any, issue: any): any {
-  let rx: any;
+export function holders(t: Row, issue: Row) {
+  let rx;
   rx = session_re(t);
   return issue.labels.filter((l: any) => rx.exec(l));
 }
@@ -193,8 +193,8 @@ export const MARK = new RegExp(
   "<!-- lane:(claim|release|reset) ?([^ >]*)? ?[^>]*-->",
   "",
 );
-export function claim_winner(comments: any): any {
-  let holder: any, c: any, kind: any, who: any;
+export function claim_winner(comments: Row[]) {
+  let holder, c, kind, who;
 
   holder = null;
   for (c of valuesOf(
@@ -213,13 +213,13 @@ export function claim_winner(comments: any): any {
   return holder;
 }
 export function claim(
-  gh: any,
-  t: any,
-  n: any,
-  session: any,
-  force: any = false,
-): any {
-  let me: any, i: any, st: any, others: any, active: any, s: any, winner: any;
+  gh: GitHubClient,
+  t: Row,
+  n: number,
+  session: string | number,
+  force: boolean = false,
+) {
+  let me, i, st, others, active, s, winner;
   me = session_label(t, session);
   i = gh.issue(n);
   if (i.state !== "open" && !hasValue(force)) {
@@ -278,14 +278,14 @@ export function claim(
   return { claimed: true, issue: n, session: me };
 }
 export function fail_ticket(
-  gh: any,
-  t: any,
-  n: any,
-  session: any,
-  lane: any,
-  note: any,
-): any {
-  let issue: any, labels: any, count: any, nextStatus: any, old: any;
+  gh: GitHubClient,
+  t: Row,
+  n: number,
+  session: string | number,
+  lane: string,
+  note: string,
+) {
+  let issue, labels, count, nextStatus, old: string;
   issue = gh.issue(n);
   if (issue.state !== "open" || !contains(HELD, status_of(t, issue))) {
     throw new Fail("only active tickets can fail");
@@ -325,24 +325,16 @@ export function fail_ticket(
   return { issue: n, attempt: count, lane: lane, status: "todo" };
 }
 export function set_status(
-  gh: any,
-  t: any,
-  n: any,
-  nextStatus: any,
-  session: any = null,
-  note: any = null,
-  pr: any = null,
-  force: any = false,
-): any {
-  let i: any,
-    cur: any,
-    me: any,
-    held: any,
-    markers: any,
-    lines: any,
-    s: any,
-    h: any,
-    closed: any;
+  gh: GitHubClient,
+  t: Row,
+  n: number,
+  nextStatus: string,
+  session: string | number | null = null,
+  note: string | null = null,
+  pr: number | null = null,
+  force: boolean = false,
+) {
+  let i, cur, me, held, markers: string[], lines, s, h, closed;
   if (!contains(STATUSES, nextStatus)) {
     throw new Fail(
       `unknown status ${nextStatus}; use one of ${valuesOf(STATUSES).join(", ")}`,
@@ -358,7 +350,7 @@ export function set_status(
       `#${n}: ${cur} → ${nextStatus} isn't allowed (from ${cur}: ${valuesOf([...valuesOf(TRANSITIONS[cur])].sort(compare)).join(", ")}; --force to override)`,
     );
   }
-  if (nextStatus === "blocked" && !hasValue(note)) {
+  if (nextStatus === "blocked" && !note) {
     throw new Fail("blocked needs --note saying what it waits on");
   }
   if (
@@ -377,11 +369,11 @@ export function set_status(
     [],
     [
       `**${cur} → ${nextStatus}**` +
-        (hasValue(me) ? ` by ${me}` : "") +
+        (me ? ` by ${me}` : "") +
         (hasValue(pr) ? ` · PR #${pr}` : ""),
     ],
   ];
-  if (hasValue(note)) {
+  if (note) {
     lines.push(note);
   }
   gh.add_labels(n, [t.status_prefix + nextStatus]);
@@ -391,7 +383,7 @@ export function set_status(
     }
   }
   if (contains(HELD, nextStatus)) {
-    if (!hasValue(held) && hasValue(me)) {
+    if (!hasValue(held) && me) {
       gh.add_labels(n, [me]);
       markers.push(
         `<!-- lane:claim ${me} ${randomUUID().replaceAll("-", "").slice(0, 8)} -->`,
@@ -424,8 +416,8 @@ export function set_status(
   }
   return { issue: n, status: nextStatus, from: cur, changed: true };
 }
-export function milestone_ref(gh: any, t: any, name: any): any {
-  let ms: any;
+export function milestone_ref(gh: GitHubClient, t: Row, name: string) {
+  let ms;
 
   if (!hasValue(name)) {
     return [null, []];
@@ -441,8 +433,12 @@ export function milestone_ref(gh: any, t: any, name: any): any {
   }
   return [ms[name], []];
 }
-export function ensure_labels(gh: any, names: any, have: any = null): any {
-  let name: any, color: any;
+export function ensure_labels(
+  gh: GitHubClient,
+  names: string[],
+  have: Set<string> | null = null,
+) {
+  let name, color;
   have = have == null ? gh.labels() : have;
   for (name of valuesOf(names)) {
     if (contains(have, name)) {
@@ -463,8 +459,8 @@ export function ensure_labels(gh: any, names: any, have: any = null): any {
     have.add(name);
   }
 }
-export function find_epic(gh: any, key: any): any {
-  let found: any;
+export function find_epic(gh: GitHubClient, key: string) {
+  let found;
   found = gh.issues("all", ["type:epic", `epic:${key}`]);
   if (!hasValue(found)) {
     throw new Fail(
@@ -473,8 +469,12 @@ export function find_epic(gh: any, key: any): any {
   }
   return [...valuesOf(found)].sort(byKey((i: any) => i.number))[0];
 }
-export function _body(text: any, parent: any = null, depends: any = null): any {
-  let parts: any, meta: any;
+export function _body(
+  text: string,
+  parent: any = null,
+  depends: string | null = null,
+) {
+  let parts, meta;
   parts = hasValue(text) ? [text.trim()] : [];
   meta = (hasValue(parent) ? [`Parent: #${parent}`] : []).concat(
     hasValue(depends) ? [`Depends on: ${depends}`] : [],
@@ -484,10 +484,10 @@ export function _body(text: any, parent: any = null, depends: any = null): any {
   ).join("\n\n");
 }
 export function create(
-  gh: any,
-  t: any,
-  kind: any,
-  title: any,
+  gh: GitHubClient,
+  t: Row,
+  kind: string,
+  title: string,
   {
     key = null,
     epic = null,
@@ -500,15 +500,8 @@ export function create(
     lane = null,
     body = "",
   }: Row = {},
-): any {
-  let labels: any,
-    ms_num: any,
-    parent: any,
-    extra: any,
-    e: any,
-    s: any,
-    _: any,
-    issue: any;
+) {
+  let labels, ms_num, parent, extra, e, s, _, issue;
   [labels, ms_num, parent] = [[`type:${kind}`], null, null];
   if (kind === "epic") {
     labels.push(`epic:${key}`);
@@ -575,24 +568,24 @@ export function create(
   };
 }
 export function board(
-  gh: any,
-  t: any,
+  gh: GitHubClient,
+  t: Row,
   milestone: any = null,
   epic: any = null,
-  now: any = null,
-): any {
-  let issues: any,
-    rows: any,
-    i: any,
-    key: any,
-    claims: any,
-    stale: any,
-    odd: any,
-    stale_before: any,
-    st: any,
-    hs: any,
-    statuses: any,
-    why: any;
+  now: number | null = null,
+) {
+  let issues,
+    rows: Row,
+    i,
+    key,
+    claims: Row[],
+    stale: Row[],
+    odd: Row[],
+    stale_before,
+    st,
+    hs,
+    statuses,
+    why;
   now = now || Date.now();
   issues = gh
     .issues("all")
@@ -689,8 +682,8 @@ export function board(
     odd: odd,
   };
 }
-export function render_board(b: any): any {
-  let cols: any, out: any, totals: any, r: any, s: any;
+export function render_board(b: Row) {
+  let cols, out, totals, r: Row, s;
   cols = STATUSES;
   out = [
     "# Board",
@@ -751,8 +744,8 @@ export function render_board(b: any): any {
   );
   return valuesOf(out).join("\n") + "\n";
 }
-export function _git(args: any, cwd: any, check: any = true): any {
-  let p: any;
+export function _git(args: string[], cwd: string, check: boolean = true) {
+  let p;
   p = runProcess(["git", ...valuesOf(args)], {
     cwd: cwd,
     capture_output: true,
@@ -763,8 +756,8 @@ export function _git(args: any, cwd: any, check: any = true): any {
   }
   return p.stdout.trim();
 }
-export function pr_merged(branch: any, cwd: any): any {
-  let p: any;
+export function pr_merged(branch: string, cwd: string) {
+  let p;
 
   p = runProcess(
     [
@@ -783,14 +776,14 @@ export function pr_merged(branch: any, cwd: any): any {
   return p.status === 0 && hasValue(JSON.parse(p.stdout || "[]"));
 }
 export function cleanup(
-  worktree: any,
-  base: any,
-  remove: any = false,
-  force: any = false,
+  worktree: string,
+  base: string,
+  remove: boolean = false,
+  force: boolean = false,
   merged_check: any = pr_merged,
-  remote: any = "origin",
-): any {
-  let top: any, main: any, branch: any, has_remote: any, target: any, done: any;
+  remote: string = "origin",
+) {
+  let top, main, branch, has_remote, target, done;
 
   top = _git(["rev-parse", "--show-toplevel"], worktree);
   main = paths.dirname(
@@ -836,26 +829,17 @@ export function cleanup(
   return { worktree: top, branch: branch, done: done };
 }
 export function next_ticket(
-  gh: any,
-  t: any,
-  session: any,
-  repo: any,
-  lanes: any = null,
-  dry_run: any = false,
-  tries: any = 5,
+  gh: GitHubClient,
+  t: Row,
+  session: string | number,
+  repo: string,
+  lanes: string[] | null = null,
+  dry_run: boolean = false,
+  tries: number = 5,
   milestone: any = null,
-  data: any = null,
-): any {
-  let me: any,
-    held: any,
-    r: any,
-    _data: any,
-    lane: any,
-    ready: any,
-    active: any,
-    cands: any,
-    n: any,
-    res: any;
+  data: Row | null = null,
+) {
+  let me, held, r, _data, lane, ready, active, cands, n, res;
 
   me = session_label(t, session);
   held = gh
@@ -947,34 +931,34 @@ export const commands = {
 };
 export function main(
   argv: string[] = process.argv.slice(2),
-  client?: any,
+  client?: GitHubClient,
 ): void {
   const a = parseCommand(commands, argv, true);
-  let root: any,
-    cfg: any,
-    t: any,
-    out: any,
-    session: any,
-    gh: any,
-    want: any,
-    have: any,
-    missing: any,
-    ms: any,
-    lanes: any,
-    sd: any,
-    routing: any,
-    issue: any,
-    size: any,
-    result: any,
-    row: any,
-    ledger: any,
-    me: any,
-    b: any,
-    fh: any,
-    nums: any,
-    res: any,
-    n: any,
-    i: any;
+  let root,
+    cfg,
+    t,
+    out,
+    session,
+    gh,
+    want,
+    have: Set<string>,
+    missing,
+    ms,
+    lanes,
+    sd,
+    routing,
+    issue,
+    size,
+    result,
+    row,
+    ledger,
+    me,
+    b,
+    fh,
+    nums,
+    res,
+    n,
+    i;
   root = repo_root(a.repo);
   cfg = load_json(paths.join(state_dir(a.repo), "config.json"), {}) || {};
   t = tracker_cfg(cfg, root);

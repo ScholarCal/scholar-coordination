@@ -269,3 +269,9 @@ export function detect_repo(cwd: string) {
     );
   return p.stdout.trim();
 }
+
+// Production and the in-memory test client share the same public operations.
+export type GitHubClient = Omit<
+  GitHub,
+  "repo" | "cwd" | "api" | "_r" | "get" | "pages" | "post" | "patch"
+>;

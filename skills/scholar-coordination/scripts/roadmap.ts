@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { Row } from "./common.ts";
 import { jsonLine } from "./common.ts";
 import * as fs from "node:fs";
 import * as paths from "node:path";
@@ -24,7 +25,7 @@ import {
   fileHandle,
 } from "./utils.ts";
 import { state_dir, repo_root, load_json, load_ledger } from "./common.ts";
-import { GitHub, detect_repo } from "./ghapi.ts";
+import { type GitHubClient, GitHub, detect_repo } from "./ghapi.ts";
 import { parseCommand, runCli } from "./args.ts";
 import { isDeepStrictEqual } from "node:util";
 
@@ -38,42 +39,42 @@ export const SHIPPED: any = new Set(["deployed", "done"]);
 export class Fail extends Error {}
 import { parse } from "./roadmap_file.ts";
 export { parse };
-export function ms_description(m: any): any {
+export function ms_description(m: Row) {
   return valuesOf(
     [m.goal, hasValue(m.exit) ? `Exit criteria: ${m.exit}` : ""].filter(
       (x: any) => hasValue(x),
     ),
   ).join("\n\n");
 }
-export function epic_body(e: any): any {
+export function epic_body(e: Row) {
   return valuesOf(
     [e.body, hasValue(e.depends) ? `Depends on: ${e.depends}` : ""].filter(
       (x: any) => hasValue(x),
     ),
   ).join("\n\n");
 }
-export function _milestone_title(t: any, issue: any): any {
+export function _milestone_title(t: Row, issue: Row) {
   return dag.milestone_of(issue)[0];
 }
-export function plan_sync(gh: any, t: any, rm: any): any {
-  let actions: any,
-    drift: any,
-    label_mode: any,
-    gh_ms: any,
-    issues: any,
-    m: any,
-    g: any,
-    fields: any,
-    epics: any,
-    i: any,
-    l: any,
-    planned: any,
-    e: any,
-    lanes: any,
-    k: any,
-    titles: any,
-    title: any,
-    tickets: any;
+export function plan_sync(gh: GitHubClient, t: Row, rm: Row[]) {
+  let actions: Row[],
+    drift: string[],
+    label_mode,
+    gh_ms,
+    issues,
+    m: Row,
+    g,
+    fields: Row,
+    epics: Row,
+    i,
+    l,
+    planned,
+    e: Row,
+    lanes,
+    k,
+    titles,
+    title,
+    tickets;
 
   [actions, drift] = [[], []];
   label_mode = t.milestone_mode === "label";
@@ -210,8 +211,8 @@ export function plan_sync(gh: any, t: any, rm: any): any {
   }
   return { actions: actions, drift: drift };
 }
-export function apply_sync(gh: any, t: any, plan: any): any {
-  let done: any, a: any, r: any, l: any;
+export function apply_sync(gh: GitHubClient, t: Row, plan: Row) {
+  let done, a: Row, r, l;
   done = [];
   for (a of valuesOf(plan.actions)) {
     if (a.do === "create_milestone") {
@@ -270,8 +271,8 @@ export function apply_sync(gh: any, t: any, plan: any): any {
   }
   return done;
 }
-export function throughput(ledger: any, today: any, days: any = 28): any {
-  let since: any, n: any;
+export function throughput(ledger: Row[], today: number, days: number = 28) {
+  let since, n;
 
   since = iso(today - days * 86400000);
   n = valuesOf(ledger)
@@ -283,48 +284,48 @@ export function throughput(ledger: any, today: any, days: any = 28): any {
   return n / (days / 7);
 }
 export function status(
-  rm: any,
-  r: any,
-  data: any,
-  decisions: any,
-  prod_versions: any,
-  ledger: any,
-  today: any = null,
-  lanes: any = null,
-): any {
-  let issues: any,
-    nodes: any,
-    undecided: any,
-    waiting: any,
-    per_week: any,
-    n_lanes: any,
-    days_per_ticket_per_lane: any,
-    out: any,
-    cumulative: any,
-    m: any,
-    mine: any,
-    ids: any,
-    nd: any,
-    prod_v: any,
-    in_prod: any,
-    on_staging: any,
-    epics: any,
-    e: any,
-    en: any,
-    holding: any,
-    num: any,
-    w: any,
-    hit: any,
-    chain: any,
-    forecast: any,
-    movable: any,
-    state: any,
-    days: any,
-    top: any,
-    titles: any,
-    planned_epics: any,
-    unplanned: any,
-    off_roadmap: any;
+  rm: Row[],
+  r: Row,
+  data: Row,
+  decisions: Row[],
+  prod_versions: string[],
+  ledger: Row[],
+  today: number | null = null,
+  lanes: string[] | null = null,
+) {
+  let issues: Row,
+    nodes,
+    undecided,
+    waiting,
+    per_week,
+    n_lanes,
+    days_per_ticket_per_lane,
+    out: Row[],
+    cumulative,
+    m: Row,
+    mine,
+    ids,
+    nd,
+    prod_v: Set<string>,
+    in_prod,
+    on_staging,
+    epics,
+    e: Row,
+    en,
+    holding,
+    num,
+    w: Row,
+    hit,
+    chain,
+    forecast,
+    movable,
+    state,
+    days,
+    top,
+    titles,
+    planned_epics,
+    unplanned,
+    off_roadmap;
 
   today = today || localDay();
   issues = Object.fromEntries(data.issues.map((i: any) => [i.number, i]));
@@ -343,7 +344,7 @@ export function status(
     ? (7 * n_lanes) / per_week
     : null;
   function release_of(n: any): any {
-    let i: any, rel: any;
+    let i, rel;
     i = lookup(issues, n.issue) || {};
     rel =
       (i.labels ?? [])
@@ -423,7 +424,7 @@ export function status(
       state =
         "waiting on " +
         valuesOf(valuesOf(holding).map((d: any) => d.id)).join(", ");
-    } else if (hasValue(days_per_ticket_per_lane)) {
+    } else if (days_per_ticket_per_lane) {
       days = Math.max(
         (cumulative / per_week) * 7,
         chain * days_per_ticket_per_lane,
@@ -508,8 +509,8 @@ export function status(
     epics_off_roadmap: off_roadmap,
   };
 }
-export function render_status(s: any): any {
-  let icon: any, out: any, m: any, pct: any, shipped: any, e: any;
+export function render_status(s: Row) {
+  let icon, out, m: Row, pct, shipped, e: Row;
   icon = {
     complete: "✅",
     "on track": "🟢",
@@ -618,27 +619,30 @@ export const commands = {
   sync: "--apply?",
   status: "--json --data --lanes",
 };
-export function main(argv: any = process.argv.slice(2), client?: any): any {
+export function main(
+  argv: string[] = process.argv.slice(2),
+  client?: GitHubClient,
+): void {
   const a = parseCommand(commands, argv, false);
-  let root: any,
-    sd: any,
-    cfg: any,
-    path: any,
-    src: any,
-    dst: any,
-    fh: any,
-    rm: any,
-    problems: any,
-    t: any,
-    gh: any,
-    p: any,
-    lanes: any,
-    r: any,
-    data: any,
-    adrs: any,
-    rc: any,
-    prod_v: any,
-    s: any;
+  let root,
+    sd,
+    cfg,
+    path,
+    src,
+    dst,
+    fh,
+    rm,
+    problems,
+    t,
+    gh,
+    p,
+    lanes,
+    r,
+    data,
+    adrs,
+    rc: Row,
+    prod_v: string[],
+    s;
   root = repo_root(a.repo);
   sd = state_dir(a.repo);
   cfg = load_json(paths.join(sd, "config.json"), {}) || {};
@@ -695,7 +699,7 @@ export function main(argv: any = process.argv.slice(2), client?: any): any {
 
   gh = client ?? new GitHub(t.repo || detect_repo(root), root);
   if (a.cmd === "sync") {
-    p = plan_sync(gh, t, rm);
+    p = { ...plan_sync(gh, t, rm) } as Row;
     if (hasValue(a.apply)) {
       p.applied = apply_sync(gh, t, p);
     }

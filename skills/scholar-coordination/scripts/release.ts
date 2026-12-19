@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import {
   quote,
   hasValue,
-  firstValue,
   contains,
   valuesOf,
   sizeOf,
@@ -14,94 +13,78 @@ import {
   entries,
   compare,
   byKey,
-  extreme,
   escapeRegex,
   interpolate,
-  runProcess,
 } from "./utils.ts";
 import { type Row, state_dir, repo_root, load_json } from "./common.ts";
-import { GitHub, detect_repo } from "./ghapi.ts";
-import { parseCommand, runCli } from "./args.ts";
+import { type GitHubClient, GitHub, detect_repo } from "./ghapi.ts";
+import { fail, parseCommand, runCli } from "./args.ts";
 
-export const DEFAULT_RELEASE: any = {
+export const DEFAULT_RELEASE = {
   main_branch: "main",
   bump: "minor",
   tag_prefix: "v",
   staging_cmd: null,
   prod_cmd: null,
 };
-export const SEMVER: any = new RegExp(
-  "^(.*?)(\\d+)\\.(\\d+)\\.(\\d+)(?:-rc\\.(\\d+))?$",
-  "",
-);
+const SEMVER = /^(.*?)(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/;
 export class Fail extends Error {}
-export function parse_tags(names: any, prefix: any = "v"): any {
-  let prod: any, rcs: any, n: any, m: any, v: any;
-
-  [prod, rcs] = [new Set<any>(), {}];
-  for (n of valuesOf(names)) {
-    if (!n.startsWith(prefix)) {
-      continue;
-    }
-    m = SEMVER.exec(n.slice(sizeOf(prefix)));
-    if (!hasValue(m) || hasValue(m[1] ?? null)) {
-      continue;
-    }
-    v = [Number(m[2] ?? null), Number(m[3] ?? null), Number(m[4] ?? null)];
-    if ((m[5] ?? null) == null) {
-      prod.add(v);
-    } else {
-      (rcs[v] ??= []).push(Number(m[5] ?? null));
-    }
+type Candidates = Record<string, number[]>;
+export function parse_tags(
+  names: string[],
+  prefix = "v",
+): [number[][], Candidates] {
+  const releases = new Map<string, number[]>(),
+    rcs: Candidates = {};
+  for (const tag of names) {
+    if (!tag.startsWith(prefix)) continue;
+    const match = SEMVER.exec(tag.slice(prefix.length));
+    if (!match || match[1]) continue;
+    const version = match.slice(2, 5).map(Number),
+      key = String(version);
+    if (match[5] === undefined) releases.set(key, version);
+    else (rcs[key] ??= []).push(Number(match[5]));
   }
-  return [
-    [...valuesOf(prod)].sort(compare),
-    Object.fromEntries(
-      entries(rcs).map(([v, r]: any) => [v, [...valuesOf(r)].sort(compare)]),
-    ),
-  ];
+  for (const list of Object.values(rcs)) list.sort((a, b) => a - b);
+  return [[...releases.values()].sort(compare), rcs];
 }
-export function bump(v: any, kind: any): any {
-  let major: any, minor: any, patch: any;
-  [major, minor, patch] = v;
-  const bumps: Record<string, number[]> = {
-    major: [major + 1, 0, 0],
-    minor: [major, minor + 1, 0],
-    patch: [major, minor, patch + 1],
-  };
-  if (!Object.hasOwn(bumps, kind)) throw new Fail("invalid bump");
-  return bumps[kind];
-}
-export function vstr(v: any, prefix: any = "v", rc: any = null): any {
-  return `${prefix}${v[0]}.${v[1]}.${v[2]}` + (hasValue(rc) ? `-rc.${rc}` : "");
-}
-export function parse_version(s: any, prefix: any = "v"): any {
-  let m: any;
-  m = SEMVER.exec(s.startsWith(prefix) ? s.slice(sizeOf(prefix)) : s);
-  if (!hasValue(m)) {
-    throw new Fail(`not a version: ${s}`);
-  }
-  return [Number(m[2] ?? null), Number(m[3] ?? null), Number(m[4] ?? null)];
-}
-export function pending_version(names: any, kind: any, prefix: any = "v"): any {
-  let prod: any, rcs: any, latest: any, pending: any;
-
-  [prod, rcs] = parse_tags(names, prefix);
-  latest = hasValue(prod) ? prod.at(-1) : [0, 0, 0];
-  pending = Object.keys(rcs)
+function candidatesAfter(rcs: Candidates, latest?: number[]) {
+  return Object.keys(rcs)
     .map((k) => k.split(",").map(Number))
-    .filter((v: any) => compare(v, latest) > 0 && !contains(prod, v));
-  return hasValue(pending)
-    ? extreme(valuesOf(pending), 1, null)
-    : bump(latest, kind);
+    .filter((v) => !latest || compare(v, latest) > 0)
+    .sort(compare);
 }
-export function next_rc(names: any, v: any, prefix: any = "v"): any {
-  let _prod: any, rcs: any;
-  [_prod, rcs] = parse_tags(names, prefix);
-  return firstValue(lookup(rcs, v), [0]).at(-1) + 1;
+export function bump([major, minor, patch]: number[], kind: string) {
+  switch (kind) {
+    case "major":
+      return [major + 1, 0, 0];
+    case "minor":
+      return [major, minor + 1, 0];
+    case "patch":
+      return [major, minor, patch + 1];
+    default:
+      throw new Fail("invalid bump");
+  }
 }
-export function ticket_rows(t: any, issues: any): any {
-  let rows: any, i: any, g: any;
+export function vstr(v: number[], prefix = "v", rc?: number | null) {
+  return prefix + v.join(".") + (rc ? "-rc." + rc : "");
+}
+export function parse_version(s: string, prefix = "v") {
+  const match = SEMVER.exec(s.startsWith(prefix) ? s.slice(prefix.length) : s);
+  if (!match) throw new Fail(`not a version: ${s}`);
+  return match.slice(2, 5).map(Number);
+}
+export function pending_version(names: string[], kind: string, prefix = "v") {
+  const [prod, rcs] = parse_tags(names, prefix),
+    latest = prod.at(-1) ?? [0, 0, 0];
+  return candidatesAfter(rcs, latest).at(-1) ?? bump(latest, kind);
+}
+export function next_rc(names: string[], v: number[], prefix = "v") {
+  const [, rcs] = parse_tags(names, prefix);
+  return (rcs[String(v)]?.at(-1) ?? 0) + 1;
+}
+export function ticket_rows(t: Row, issues: Row[]) {
+  let rows, i: Row, g;
   rows = [];
   for (i of valuesOf(issues)) {
     g = (p: any) =>
@@ -122,11 +105,11 @@ export function ticket_rows(t: any, issues: any): any {
   );
 }
 export function render_notes(
-  version: any,
-  rows: any,
-  compare: any = null,
-): any {
-  let out: any, ms: any, r: any, feat: any;
+  version: string,
+  rows: Row[],
+  compare: Row | null = null,
+) {
+  let out, ms, r, feat;
   out = [`## ${version}`];
   if (!hasValue(rows)) {
     out.push(...["", "_No tracked tickets._"]);
@@ -140,7 +123,7 @@ export function render_notes(
     feat = hasValue(r.feature) ? ` · ${r.feature}` : "";
     out.push(`- #${r.issue} ${r.title} (${r.epic}${feat})`);
   }
-  if (hasValue(compare)) {
+  if (compare) {
     out.push(
       ...[
         "",
@@ -151,19 +134,19 @@ export function render_notes(
   }
   return valuesOf(out).join("\n").trim() + "\n";
 }
-export function refs_block(rows: any): any {
+export function refs_block(rows: Row[]) {
   return valuesOf(valuesOf(rows).map((r: any) => `Refs #${r.issue}`)).join(
     "\n",
   );
 }
 export function plan(
-  gh: any,
-  t: any,
-  rc_cfg: any,
-  integration: any,
-  kind: any = null,
-): any {
-  let names: any, v: any, cmp_: any, merged: any, rows: any;
+  gh: GitHubClient,
+  t: Row,
+  rc_cfg: Row,
+  integration: string,
+  kind: string | null = null,
+) {
+  let names, v, cmp_, merged, rows;
   names = gh.tags();
   v = pending_version(names, kind || rc_cfg.bump, rc_cfg.tag_prefix);
   cmp_ = gh.compare(rc_cfg.main_branch, integration);
@@ -178,14 +161,14 @@ export function plan(
   };
 }
 export function promote(
-  gh: any,
-  t: any,
-  rc_cfg: any,
-  integration: any,
-  kind: any = null,
-  draft_only: any = false,
-): any {
-  let p: any, title: any, body: any, n: any;
+  gh: GitHubClient,
+  t: Row,
+  rc_cfg: Row,
+  integration: string,
+  kind: string | null = null,
+  draft_only: boolean = false,
+) {
+  let p, title, body, n;
   p = plan(gh, t, rc_cfg, integration, kind);
   if (p.ahead_by === 0) {
     throw new Fail(
@@ -216,8 +199,8 @@ export function promote(
     tickets: sizeOf(p.tickets),
   };
 }
-export function run_hook(cmd: any, root: any, kw: Row = {}): any {
-  let line: any, p: any;
+export function run_hook(cmd: string, root: string | null, kw: Row = {}) {
+  let line, p;
   if (!hasValue(cmd)) {
     return null;
   }
@@ -238,28 +221,28 @@ ${p.stderr.trim().slice(-2000)}`);
   return { cmd: line, ok: true };
 }
 export function staging(
-  gh: any,
-  t: any,
-  rc_cfg: any,
-  pr_number: any,
-  root: any = null,
-): any {
-  let pr: any,
-    m: any,
-    v: any,
-    names: any,
-    sha: any,
-    warnings: any,
-    rc: any,
-    tag: any,
-    issues: any,
-    rows: any,
-    url: any,
-    label: any,
-    moved: any,
-    i: any,
-    st: any,
-    hook: any;
+  gh: GitHubClient,
+  t: Row,
+  rc_cfg: Row,
+  pr_number: number,
+  root: string | null = null,
+) {
+  let pr,
+    m,
+    v,
+    names,
+    sha,
+    warnings,
+    rc,
+    tag,
+    issues,
+    rows,
+    url,
+    label,
+    moved: number[],
+    i: Row,
+    st,
+    hook;
   pr = gh.pr(pr_number);
   if (!hasValue(pr.merged)) {
     throw new Fail(
@@ -275,7 +258,7 @@ export function staging(
     "\\b(" + escapeRegex(rc_cfg.tag_prefix) + "\\d+\\.\\d+\\.\\d+)\\b",
     "",
   ).exec(pr.title);
-  if (!hasValue(m)) {
+  if (!m) {
     throw new Fail(
       `PR #${pr_number} title "${pr.title}" names no version; promotion PRs are "Release vX.Y.Z"`,
     );
@@ -343,49 +326,41 @@ export function staging(
   };
 }
 export function prod(
-  gh: any,
-  t: any,
-  rc_cfg: any,
-  version: any = null,
-  done: any = false,
-  root: any = null,
-): any {
-  let names: any,
-    prod_v: any,
-    rcs: any,
-    v: any,
-    final: any,
-    rc_tag: any,
-    sha: any,
-    label: any,
-    issues: any,
-    rows: any,
-    url: any,
-    moved: any,
-    closed: any,
-    i: any,
-    hook: any;
+  gh: GitHubClient,
+  t: Row,
+  rc_cfg: Row,
+  version: string | null = null,
+  done: boolean = false,
+  root: string | null = null,
+) {
+  let names,
+    prod_v,
+    rcs,
+    v,
+    final,
+    rc_tag,
+    sha,
+    label,
+    issues,
+    rows,
+    url,
+    moved: number[],
+    closed: number[],
+    i: Row,
+    hook;
   names = gh.tags();
   [prod_v, rcs] = parse_tags(names, rc_cfg.tag_prefix);
-  v = hasValue(version)
+  v = version
     ? parse_version(version, rc_cfg.tag_prefix)
-    : extreme(
-        Object.keys(rcs)
-          .map((k) => k.split(",").map(Number))
-          .filter(
-            (x: any) => !hasValue(prod_v) || compare(x, prod_v.at(-1)) > 0,
-          ),
-        1,
-        null,
-      );
-  if (v == null || !contains(rcs, v)) {
+    : candidatesAfter(rcs, prod_v.at(-1)).at(-1);
+  if (v == null || !Object.hasOwn(rcs, String(v))) {
     throw new Fail("no staged release candidate to ship; run staging first");
   }
   final = vstr(v, rc_cfg.tag_prefix);
   if (contains(names, final)) {
     throw new Fail(`${final} is already released`);
   }
-  rc_tag = vstr(v, rc_cfg.tag_prefix, rcs[v].at(-1));
+  rc_tag = vstr(v, rc_cfg.tag_prefix, rcs[String(v)].at(-1));
   sha = gh.tag_sha(rc_tag);
   label = `release:${final}`;
   issues = gh.issues("all", [label]);
@@ -441,24 +416,20 @@ Shipped from ${rc_tag}.
     hook: hook,
   };
 }
-export function status(gh: any, t: any, rc_cfg: any): any {
-  let names: any, prod_v: any, rcs: any, latest: any, pending: any, count: any;
-  names = gh.tags();
-  [prod_v, rcs] = parse_tags(names, rc_cfg.tag_prefix);
-  latest = hasValue(prod_v) ? prod_v.at(-1) : null;
-  pending = [
-    ...Object.keys(rcs)
-      .map((k) => k.split(",").map(Number))
-      .filter((v: any) => latest == null || compare(v, latest) > 0),
-  ].sort(compare);
-  count = (s: any) => sizeOf(gh.issues("all", [t.status_prefix + s]));
+export function status(gh: GitHubClient, t: Row, rc_cfg: Row) {
+  const [prod, rcs] = parse_tags(gh.tags(), rc_cfg.tag_prefix);
+  const latest = prod.at(-1),
+    pending = candidatesAfter(rcs, latest).at(-1);
   return {
-    production: hasValue(latest) ? vstr(latest, rc_cfg.tag_prefix) : null,
-    staging: hasValue(pending)
-      ? vstr(pending.at(-1), rc_cfg.tag_prefix, rcs[pending.at(-1)].at(-1))
+    production: latest ? vstr(latest, rc_cfg.tag_prefix) : null,
+    staging: pending
+      ? vstr(pending, rc_cfg.tag_prefix, rcs[String(pending)].at(-1))
       : null,
     tickets: Object.fromEntries(
-      ["merged", "staging", "deployed"].map((s: any) => [s, count(s)]),
+      ["merged", "staging", "deployed"].map((state) => [
+        state,
+        gh.issues("all", [t.status_prefix + state]).length,
+      ]),
     ),
   };
 }
@@ -469,16 +440,14 @@ export const commands = {
   prod: "--version --done?",
   status: "",
 };
-export function main(argv: any = process.argv.slice(2), client?: any): any {
+export function main(
+  argv: string[] = process.argv.slice(2),
+  client?: GitHubClient,
+): void {
   const a = parseCommand(commands, argv, false);
-  let root: any,
-    cfg: any,
-    t: any,
-    rc_cfg: any,
-    integration: any,
-    gh: any,
-    p: any,
-    r: any;
+  if (a.bump !== undefined && !["major", "minor", "patch"].includes(a.bump))
+    fail("invalid bump: " + a.bump);
+  let root, cfg, t, rc_cfg, integration, gh, p, r;
   root = repo_root(a.repo);
   cfg = load_json(paths.join(state_dir(a.repo), "config.json"), {}) || {};
   t = tr.tracker_cfg(cfg, root);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { Row } from "./common.ts";
 import * as fs from "node:fs";
 import * as paths from "node:path";
 import * as dag from "./dag.ts";
@@ -26,8 +27,8 @@ import {
   fileHandle,
 } from "./utils.ts";
 import { state_dir, repo_root, load_json } from "./common.ts";
-import { GitHub, detect_repo } from "./ghapi.ts";
-import { parseCommand, runCli } from "./args.ts";
+import { type GitHubClient, GitHub, detect_repo } from "./ghapi.ts";
+import { fail, parseCommand, runCli } from "./args.ts";
 
 export const TEMPLATE = paths.join(
   import.meta.dirname,
@@ -84,8 +85,8 @@ export const UNDECIDED = new Set(["proposed", "under-review"]);
 export const NEEDS_NOTE = new Set(["rejected", "validated", "under-review"]);
 export const FILE = new RegExp("^([A-Z]{2,5})-(\\d+)-(.+)\\.md$", "");
 export class Fail extends Error {}
-export function reg_cfg(cfg: any): any {
-  let rc: any;
+export function reg_cfg(cfg: Row) {
+  let rc;
   rc = {
     dir: "docs/decisions",
     digits: 3,
@@ -95,24 +96,24 @@ export function reg_cfg(cfg: any): any {
   };
   return rc;
 }
-export function field_re(name: any): any {
+export function field_re(name: string) {
   return new RegExp(
     `^(-\\s*)?\\*\\*${escapeRegex(name)}:\\*\\*[ \\t]*(.*)$`,
     "m",
   );
 }
-export function get_field(src: any, name: any): any {
-  let m: any;
+export function get_field(src: string, name: string) {
+  let m;
   m = field_re(name).exec(src);
-  return hasValue(m) ? m[2].trim() : null;
+  return m ? m[2].trim() : null;
 }
 export function set_field(
-  src: any,
-  name: any,
-  value: any,
-  after: any = "Status",
-): any {
-  let rx: any, anchor: any, line: any;
+  src: string,
+  name: string,
+  value: string,
+  after: string = "Status",
+) {
+  let rx, anchor, line;
   rx = field_re(name);
   if (rx.exec(src)) {
     return src.replace(rx, (...match: any[]) =>
@@ -121,15 +122,15 @@ export function set_field(
   }
   anchor = field_re(after).exec(src);
   line = `- **${name}:** ${value}`;
-  return hasValue(anchor)
+  return anchor
     ? src.slice(0, anchor.index + anchor[0].length) +
         "\n" +
         line +
         src.slice(anchor.index + anchor[0].length)
     : src;
 }
-export function classify(raw: any): any {
-  let s: any;
+export function classify(raw: string | null) {
+  let s;
   s = (raw || "").trim().toLowerCase();
   if (s.startsWith("under review")) {
     return "under-review";
@@ -139,24 +140,11 @@ export function classify(raw: any): any {
   }
   return valuesOf(STATES).filter((k: any) => s.startsWith(k))[0] ?? "unknown";
 }
-export function state_of(rec: any): any {
+export function state_of(rec: Row) {
   return rec.state === "accepted" ? "approved" : rec.state;
 }
-export function scan(root: any, cfg: any): any {
-  let rc: any,
-    d: any,
-    recs: any,
-    f: any,
-    m: any,
-    path: any,
-    fh: any,
-    src: any,
-    rid: any,
-    h: any,
-    raw: any,
-    ld: any,
-    _rel: any,
-    a: any;
+export function scan(root: string, cfg: Row) {
+  let rc, d, recs, f: string, m, path, fh, src, rid, h, raw, ld, _rel, a;
 
   rc = reg_cfg(cfg);
   d = paths.join(root, rc.dir);
@@ -164,7 +152,7 @@ export function scan(root: any, cfg: any): any {
   if (fs.statSync(d, { throwIfNoEntry: false })?.isDirectory()) {
     for (f of valuesOf([...valuesOf(fs.readdirSync(d))].sort(compare))) {
       m = FILE.exec(f);
-      if (!hasValue(m) || !contains(rc.categories, m[1])) {
+      if (!m || !contains(rc.categories, m[1])) {
         continue;
       }
       path = paths.join(d, f);
@@ -179,7 +167,7 @@ export function scan(root: any, cfg: any): any {
         id: rid,
         category: m[1],
         category_name: rc.categories[m[1]],
-        title: hasValue(h) ? h[1].trim() : m[3].replaceAll("-", () => " "),
+        title: h ? h[1].trim() : m[3].replaceAll("-", () => " "),
         state: classify(raw),
         raw: raw,
         owner: get_field(src, "Decision Owner") || "",
@@ -218,8 +206,8 @@ export function scan(root: any, cfg: any): any {
   }
   return recs;
 }
-export function find(recs: any, rid: any): any {
-  let key: any, exact: any, r: any;
+export function find(recs: Row[], rid: string) {
+  let key, exact, r;
   rid = normalize_id(rid);
   key = (i: any) =>
     new RegExp("^[A-Z]{2,5}-\\d+$", "").exec(i)
@@ -236,16 +224,16 @@ export function find(recs: any, rid: any): any {
   }
   return r;
 }
-export function normalize_id(rid: any): any {
-  let m: any;
+export function normalize_id(rid: string) {
+  let m;
   m = new RegExp("^([A-Za-z]{2,5})-?(\\d+)$", "").exec(rid.trim());
-  return hasValue(m) ? `${m[1].toUpperCase()}-${m[2]}` : rid;
+  return m ? `${m[1].toUpperCase()}-${m[2]}` : rid;
 }
-export function statuses(recs: any): any {
+export function statuses(recs: Row[]) {
   return Object.fromEntries(valuesOf(recs).map((r: any) => [r.id, r.state]));
 }
-export function init(root: any, cfg: any): any {
-  let rc: any, d: any, tpl: any, created: any, src: any, dst: any;
+export function init(root: string, cfg: Row) {
+  let rc, d, tpl, created, src, dst;
   rc = reg_cfg(cfg);
   d = paths.join(root, rc.dir);
   fs.mkdirSync(d, { recursive: true });
@@ -259,7 +247,7 @@ export function init(root: any, cfg: any): any {
   index(root, cfg);
   return { dir: d, template: tpl, created: created };
 }
-export function slugify(title: any): any {
+export function slugify(title: string) {
   return (
     trimChars(
       title
@@ -271,28 +259,18 @@ export function slugify(title: any): any {
   );
 }
 export function createRecord(
-  root: any,
-  cfg: any,
-  category: any,
-  title: any,
-  owner: any = "",
-  issue: any = null,
-  review: any = null,
-  supersedes: any = null,
-  relates: any = null,
-  today: any = null,
-): any {
-  let rc: any,
-    d: any,
-    recs: any,
-    nums: any,
-    rid: any,
-    fh: any,
-    tpl: any,
-    related: any,
-    ext: any,
-    body: any,
-    path: any;
+  root: string,
+  cfg: Row,
+  category: string,
+  title: string,
+  owner: string = "",
+  issue: number | null = null,
+  review: string | null = null,
+  supersedes: string | null = null,
+  relates: string | null = null,
+  today: string | null = null,
+) {
+  let rc, d, recs, nums, rid, fh, tpl, related, ext, body, path;
   rc = reg_cfg(cfg);
   category = category.toUpperCase();
   if (!contains(rc.categories, category)) {
@@ -311,7 +289,7 @@ export function createRecord(
   fh = fileHandle(paths.join(d, "_template.md"));
   tpl = fh.read();
   related = [
-    hasValue(supersedes) ? `- Supersedes ${normalize_id(supersedes)}` : "",
+    supersedes ? `- Supersedes ${normalize_id(supersedes)}` : "",
     hasValue(issue) ? `- Decision issue: #${issue}` : "",
     ...(relates || "")
       .split(",")
@@ -341,14 +319,19 @@ export function createRecord(
   fh.write(
     body.replace(new RegExp("[ \\t]+\\n", "g"), (...match: any[]) => "\n"),
   );
-  if (hasValue(supersedes)) {
+  if (supersedes) {
     find(recs, supersedes);
   }
   index(root, cfg);
   return { id: rid, path: path };
 }
-export function _log(src: any, today: any, change: any, note: any): any {
-  let row: any;
+export function _log(
+  src: string,
+  today: string,
+  change: string,
+  note: string | null,
+) {
+  let row;
   row = `| ${today} | ${change} | ${(note || "").replaceAll("|", () => "/")} |`;
   if (!contains(src, "## Change log")) {
     src =
@@ -358,27 +341,16 @@ export function _log(src: any, today: any, change: any, note: any): any {
   return trimChars(src, "\n", "r") + "\n" + row + "\n";
 }
 export function set_status(
-  root: any,
-  cfg: any,
-  rid: any,
-  new_state: any,
-  by: any = null,
-  note: any = null,
-  today: any = null,
-  force: any = false,
-): any {
-  let rc: any,
-    recs: any,
-    rec: any,
-    legacy: any,
-    r: any,
-    cur: any,
-    fh: any,
-    src: any,
-    status: any,
-    succ: any,
-    s2: any,
-    due: any;
+  root: string,
+  cfg: Row,
+  rid: string,
+  new_state: string,
+  by: string | null = null,
+  note: string | null = null,
+  today: string | null = null,
+  force: boolean = false,
+) {
+  let rc, recs, rec, legacy, r, cur, fh, src, status, succ, s2, due;
   if (!contains(STATES, new_state)) {
     throw new Fail(`status must be one of ${valuesOf(STATES).join(", ")}`);
   }
@@ -401,8 +373,8 @@ export function set_status(
     r = adr.set_status(
       paths.dirname(rec.path),
       rec.id.split("-")[1],
-      legacy[new_state],
-      hasValue(by) ? by.split("-").at(-1) : null,
+      legacy[new_state]!,
+      by ? by.split("-").at(-1)! : null,
       note,
       today,
     );
@@ -427,19 +399,19 @@ export function set_status(
       `${rec.id}: ${cur} → ${new_state} isn't allowed (from ${cur}: ${valuesOf([...lookup(TRANSITIONS, cur, [])].sort(compare)).join(", ") || "nothing"}; --force to override)`,
     );
   }
-  if (contains(NEEDS_NOTE, new_state) && !hasValue(note)) {
+  if (contains(NEEDS_NOTE, new_state) && !note) {
     throw new Fail(
       `${new_state} needs --note (${new_state === "validated" ? "what the results showed" : "why"})`,
     );
   }
-  if (new_state === "superseded" && !hasValue(by)) {
+  if (new_state === "superseded" && !by) {
     throw new Fail("superseded needs --by ID (the record that replaces it)");
   }
   fh = fileHandle(rec.path);
   src = fh.read();
   status = LABELS[new_state];
   if (new_state === "superseded") {
-    succ = find(recs, by);
+    succ = find(recs, by!);
     status = `Superseded by ${succ.id}`;
     if (!hasValue(succ.legacy)) {
       fh = fileHandle(succ.path);
@@ -466,18 +438,8 @@ export function set_status(
   index(root, cfg);
   return { id: rec.id, from: cur, to: new_state, changed: true };
 }
-export function index(root: any, cfg: any): any {
-  let rc: any,
-    d: any,
-    recs: any,
-    out: any,
-    cat: any,
-    name: any,
-    rows: any,
-    r: any,
-    link: any,
-    path: any,
-    fh: any;
+export function index(root: string, cfg: Row) {
+  let rc, d, recs, out, cat: string, name, rows, r, link, path, fh;
 
   rc = reg_cfg(cfg);
   d = paths.join(root, rc.dir);
@@ -519,8 +481,8 @@ export function index(root: any, cfg: any): any {
   fh.write(valuesOf(out).join("\n").trimEnd() + "\n");
   return path;
 }
-export function dependents(r: any, ids: any): any {
-  let out: any, n: any, dep: any, key: any;
+export function dependents(r: Row, ids: string[]) {
+  let out, n, dep, key;
 
   out = Object.fromEntries(valuesOf(ids).map((i: any) => [i, new Set<any>()]));
   for (n of Object.values<any>(r.nodes)) {
@@ -533,8 +495,8 @@ export function dependents(r: any, ids: any): any {
   }
   return out;
 }
-export function waiting(r: any, ids: any): any {
-  let res: any, i: any, direct: any, seen: any, stack: any, b: any;
+export function waiting(r: Row, ids: string[]) {
+  let res: Row, i: string, direct, seen, stack, b;
 
   res = {};
   for (i of valuesOf(ids)) {
@@ -563,8 +525,8 @@ export function waiting(r: any, ids: any): any {
   }
   return res;
 }
-export function pending(recs: any, r: any): any {
-  let undecided: any, w: any, rows: any;
+export function pending(recs: Row[], r: Row) {
+  let undecided, w, rows;
   undecided = valuesOf(recs).filter((x: any) =>
     contains(UNDECIDED, state_of(x)),
   );
@@ -586,8 +548,8 @@ export function pending(recs: any, r: any): any {
     byKey((x: any) => [-x.blocks_total, -x.blocks_direct, x.id]),
   );
 }
-export function render_pending(rows: any): any {
-  let out: any, x: any, owner: any;
+export function render_pending(rows: Row[]) {
+  let out, x, owner;
   out = ["# Decisions to get made (most blocked work first)", ""];
   for (x of valuesOf(rows)) {
     owner = hasValue(x.owner) ? ` · owner: ${x.owner}` : "";
@@ -604,12 +566,12 @@ export function render_pending(rows: any): any {
   return valuesOf(out).join("\n") + "\n";
 }
 export function review(
-  recs: any,
-  r: any,
-  today: any = null,
-  review_after_days: any = 90,
-): any {
-  let deps: any, out: any, x: any, st: any, tickets: any, done: any;
+  recs: Row[],
+  r: Row,
+  today: string | null = null,
+  review_after_days: number = 90,
+) {
+  let deps, out, x, st, tickets, done;
 
   today = !(typeof today === "string") ? iso(today || localDay()) : today;
   deps = dependents(
@@ -659,8 +621,8 @@ export function review(
   }
   return out;
 }
-export function render_review(rows: any): any {
-  let out: any, verb: any, x: any;
+export function render_review(rows: Row[]) {
+  let out, verb: Record<string, string>, x;
   out = ["# Decision upkeep", ""];
   verb = {
     implemented: "mark implemented",
@@ -675,33 +637,22 @@ export function render_review(rows: any): any {
   }
   return valuesOf(out).join("\n") + "\n";
 }
-export function ref_re(cfg: any): any {
-  let cats: any;
+export function ref_re(cfg: Row) {
+  let cats;
   cats = valuesOf([...valuesOf(reg_cfg(cfg).categories)].sort(compare)).join(
     "|",
   );
   return new RegExp(`\\b((?:${cats})-\\d{3,4})\\b`, "");
 }
-export function for_ticket(gh: any, recs: any, n: any, cfg: any): any {
-  let rx: any,
-    i: any,
-    texts: any,
-    chain: any,
-    cur: any,
-    _: any,
-    pm: any,
-    by: any,
-    found: any,
-    rid: any,
-    x: any,
-    warn: any;
+export function for_ticket(gh: GitHubClient, recs: Row[], n: number, cfg: Row) {
+  let rx, i, texts, chain, cur, _, pm, by, found, rid, x, warn;
   rx = ref_re(cfg);
   i = gh.issue(n);
   [texts, chain] = [[i.body], [`#${n}`]];
   cur = i;
   for (_ of valuesOf(range(2))) {
     pm = new RegExp("^\\s*parent:\\s*#(\\d+)", "im").exec(cur.body);
-    if (!hasValue(pm)) {
+    if (!pm) {
       break;
     }
     cur = gh.issue(Number(pm[1]));
@@ -732,28 +683,28 @@ export function for_ticket(gh: any, recs: any, n: any, cfg: any): any {
   return { ticket: n, read_from: chain, decisions: found, warnings: warn };
 }
 export function check_pr(
-  gh: any,
-  recs: any,
-  n: any,
-  cfg: any,
-  root: any,
-  coordinator: any = false,
-): any {
-  let rx: any,
-    pr: any,
-    texts: any,
-    by: any,
-    dirs: any,
-    problems: any,
-    notes: any,
-    f: any,
-    base: any,
-    m: any,
-    rid: any,
-    lines: any,
-    changed: any,
-    added: any,
-    x: any;
+  gh: GitHubClient,
+  recs: Row[],
+  n: number,
+  cfg: Row,
+  root: string,
+  coordinator: boolean = false,
+) {
+  let rx,
+    pr,
+    texts,
+    by,
+    dirs,
+    problems: string[],
+    notes: string[],
+    f: Row,
+    base,
+    m,
+    rid,
+    lines,
+    changed,
+    added,
+    x;
   rx = ref_re(cfg);
   pr = gh.pr(n);
   texts = [pr.body].concat(
@@ -779,7 +730,7 @@ export function check_pr(
     }
     base = paths.basename(f.filename);
     m = FILE.exec(base) || new RegExp("^(\\d{4})-(.+)\\.md$", "").exec(base);
-    if (!hasValue(m)) {
+    if (!m) {
       continue;
     }
     rid = FILE.exec(base) ? `${m[1]}-${m[2]}` : `ADR-${m[1]}`;
@@ -843,22 +794,17 @@ export const commands = {
 };
 export function main(
   argv: string[] = process.argv.slice(2),
-  client?: any,
+  client?: GitHubClient,
 ): void {
   const a = parseCommand(commands, argv, true);
-  let root: any,
-    cfg: any,
-    out: any,
-    t: any,
-    session: any,
-    rows: any,
-    x: any,
-    res: any;
+  if (a.state !== undefined && !STATES.includes(a.state))
+    fail("invalid status: " + a.state);
+  let root: string, cfg: Row, out, t, session, rows, x, res: Row;
   root = repo_root(a.repo);
   cfg = load_json(paths.join(state_dir(a.repo), "config.json"), {}) || {};
   out = (x: any) => console.log(JSON.stringify(x, null, 2));
   function github(): any {
-    let t: any;
+    let t;
 
     t = tr.tracker_cfg(cfg, root);
     return client ?? new GitHub(t.repo || detect_repo(root), root);

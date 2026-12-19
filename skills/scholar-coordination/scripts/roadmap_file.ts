@@ -1,19 +1,20 @@
+import type { Row } from "./common.ts";
 import { hasValue, contains, valuesOf, enumerate, countOf } from "./utils.ts";
-export function parse(md: any): any {
-  let milestones: any,
-    problems: any,
-    cur: any,
-    epic: any,
-    keys: any,
-    i: any,
-    line: any,
-    m: any,
-    kv: any,
-    k: any,
-    v: any,
-    titles: any,
-    t: any,
-    e: any;
+export function parse(md: string): [Row[], Row[]] {
+  let milestones: Row[],
+    problems: Row[],
+    cur: Row | null,
+    epic: Row | null,
+    keys: Record<string, number>,
+    i,
+    line,
+    m,
+    kv,
+    k,
+    v,
+    titles,
+    t,
+    e;
 
   md = md.replace(new RegExp("<!--.*?-->", "sg"), (...match: any[]) =>
     ((m: any) => "\n".repeat(countOf(m[0], "\n")))(match),
@@ -38,9 +39,9 @@ export function parse(md: any): any {
         "^###\\s+([A-Za-z0-9][\\w.-]*)\\s+[—–-]\\s+(.+)$",
         "",
       ).exec(line);
-      if (!hasValue(cur)) {
+      if (!cur) {
         problems.push({ line: i, what: "epic before any milestone" });
-      } else if (!hasValue(m)) {
+      } else if (!m) {
         problems.push({
           line: i,
           what: `epic heading must be "### key — Title": ${line.slice(0, 60)}`,
@@ -68,7 +69,7 @@ export function parse(md: any): any {
     kv = new RegExp("^(Due|Goal|Exit|Lane|Depends on):\\s*(.*)$", "i").exec(
       line,
     );
-    if (hasValue(kv) && (hasValue(cur) || hasValue(epic))) {
+    if (kv && cur) {
       [k, v] = [kv[1].toLowerCase(), kv[2].trim()];
       if (epic != null && contains(["lane", "depends on"], k)) {
         epic[k === "lane" ? "lane" : "depends"] =

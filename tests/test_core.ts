@@ -203,3 +203,34 @@ test("sprint counts attempts", (t) => {
     "codex-1",
   );
 });
+test("dispatcher and direct CLI preserve project state across init", (t) => {
+  const { cli, home } = fixture(t);
+  cli("cli", "init", home);
+  const sd = cli("cli", "state-dir", home).trim();
+  const originals = {
+    "config.json": '{"integration_branch":"custom"}\n',
+    "routing.json": '{"updated":"YYYY-MM-DD","size_default":{"M":"custom"}}\n',
+    "ledger.jsonl": '{"ticket":"#1"}\n',
+  };
+  for (const [file, text] of Object.entries(originals))
+    writeFileSync(join(sd, file), text);
+  cli("init", home);
+  for (const [file, text] of Object.entries(originals))
+    assert.equal(read(join(sd, file)), text);
+  assert.equal(
+    cli("cli", "route", "M:feature:ui", "--repo", home),
+    "model=custom routed=custom explore=false\n",
+  );
+});
+test("reject invalid CLI choices before reading project or calling a transport", (t) => {
+  const { run } = fixture(t);
+  for (const [name, ...args] of [
+    ["adr", "list", "--status", "bogus"],
+    ["decision", "status", "ADR-001", "bogus"],
+    ["release", "promote", "--bump", "bogus"],
+  ]) {
+    const result = run(name, ...args);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /invalid (status|bump)/);
+  }
+});
