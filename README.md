@@ -1,8 +1,44 @@
 # scholar-coordination
 
-Coordinate any number of Claude, Codex and Gemini accounts across your machines. Give each account on each machine a lane, route ready tickets to those lanes, and keep review and merge decisions with the coordinator.
+Run a software project with **one coordinator and many AI coding agents** — any number of Claude, Codex (OpenAI) and Gemini (Google) accounts, on any number of machines.
 
-Based on [engineeringwiththeo/lane-coordinator](https://github.com/engineeringwiththeo/lane-coordinator) (MIT).
+Expensive models plan, review and merge. Cheaper accounts do the building. Every account's usage is checked before it gets work, so no account runs out mid-job and no single subscription carries the whole project.
+
+Based on [engineeringwiththeo/lane-coordinator](https://github.com/engineeringwiththeo/lane-coordinator) (MIT). Built by the team behind [ScholarCal](https://scholarcal.com).
+
+## How it works
+
+```
+tickets (GitHub issues)  →  route.py: pick a lane by size:kind:stack
+                         →  work_queue.py --emit-jobs: ready work as jobs
+                         →  runner.py: usage gate → dispatch over SSH or ScholarCal device agents
+                         →  worker opens a draft PR, reports "#N ready (head <sha>)"
+                         →  coordinator reviews and merges
+```
+
+- **Lanes.** A lane is one `(provider, account, machine)`. Add as many as you have in `routing.json`; nothing assumes a fixed number. Account logins stay in your private config — the repo only uses labels like `codex-2` or `gemini-a`.
+- **Routing by cost.** Research, docs, tests and spikes go to Gemini; features and fixes go to Codex; auth, migrations and money get a Codex build plus a Claude review. Planning and merges stay with the coordinator.
+- **Usage gates.** Per-provider usage commands (Codex limits, `agy usage`, Claude transcripts). No job starts above the cap; unreadable usage counts as full; an unreachable machine counts as unavailable.
+- **Escalation.** A failed ticket moves up one tier: Gemini → Codex → a different Codex account → Claude.
+- **Same contract for every model.** Workers follow `AGENTS.md` (Codex) or `GEMINI.md` (Gemini) or the Claude Code skill: claim, test, draft PR, report ready, never merge.
+- **Multiple machines.** The runner reaches lanes over SSH (Tailscale works well) or through [ScholarCal](https://scholarcal.com) device agents, and can put every job on a calendar.
+
+Full rules: [docs/PROTOCOL.md](docs/PROTOCOL.md). Runner setup: [references/runner.md](skills/scholar-coordination/references/runner.md).
+
+## Quick start (runner)
+
+```sh
+# 1. per-project state (config.json, routing.json, ledger)
+bash skills/scholar-coordination/scripts/init.sh /path/to/project
+# 2. worker instructions into each lane's worktree
+bash skills/scholar-coordination/scripts/init.sh --lane /path/to/worktree
+# 3. list your lanes and usage commands in routing.json / config.json, then:
+python3 skills/scholar-coordination/scripts/work_queue.py --repo /path/to/project --emit-jobs jobs.json
+python3 skills/scholar-coordination/scripts/runner.py enqueue --from-jobs jobs.json
+python3 skills/scholar-coordination/scripts/runner.py run      # create a STOP file to stop
+```
+
+## Everything else it does
 
 - **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.py sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.py status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
 - **Ticket tracking.** Milestone → epic → story → task as GitHub issues (stories and tasks are linked as sub-issues). Each ticket has one `status:*` label: todo, in-progress, testing, blocked, merging, merged, staging, deployed, done or cancelled. Sessions claim tickets with a `<project>-NN` tag; claims are race-safe and a session holds one ticket at a time. Only the coordinator merges and closes, and a session cleans up its worktree after its ticket merges.
@@ -126,11 +162,12 @@ All scripts are in `skills/scholar-coordination/scripts/` and use only the Pytho
 | `release.py <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/scholar-coordination/references/release.md). |
 | `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
 | `init.sh [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
-| `route.py <size:kind:stack> [--issue N]` | Print the model for a ticket. `--role helper` prints a role's model. |
+| `route.py <size:kind:stack> [--issue N] [--json]` | Print the lane, provider and model for a ticket. `--role helper` prints a role's lane. |
+| `runner.py <enqueue\|run\|status>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
 | `sprint.py [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
-| `usage.py <transcript.jsonl>` | Token and API-equivalent cost of an agent transcript. |
+| `usage.py <transcript.jsonl>` | Token and API-equivalent cost of a Claude transcript, plus per-provider quota readers (Codex, Gemini) used by routing and the runner. |
 
-Cost figures use Anthropic API list prices and are for comparing models, not for reconciling a bill. Update `PRICES` in `usage.py` when prices change.
+Dollar figures apply to Claude only and use Anthropic API list prices and are for comparing models, not for reconciling a bill. Update `PRICES` in `usage.py` when prices change.
 
 ## Tests
 
@@ -143,7 +180,7 @@ After changing an output, run `python3 -I examples/demo.py` to regenerate `docs/
 
 ## Requirements
 
-Claude Code, `python3`, `git`, and `gh` (for closing issues and merging).
+`python3` (standard library only), `git`, and `gh`. Plus the agent CLIs you use: Claude Code, Codex and/or Antigravity (`agy`). SSH access to remote lanes (Tailscale recommended), or a ScholarCal account for device agents and calendar entries — both optional.
 
 ## License
 
