@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "skills/scholar-coordination/scripts",
+    "outDir": "dist/scripts",
+    "noEmit": false,
+    "declaration": false,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["skills/scholar-coordination/scripts/**/*.ts"]
+}
