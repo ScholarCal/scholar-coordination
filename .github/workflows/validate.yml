@@ -28,8 +28,9 @@ jobs:
           node "$S/work_queue.ts" --repo "$repo" --data "$HOME/snap.json" --emit-jobs "$HOME/jobs.json"
           node "$S/runner.ts" --repo "$repo" enqueue --from-jobs "$HOME/jobs.json"
           node "$S/runner.ts" --repo "$repo" run
-          for script in $(node -p 'Object.values(require("./package.json").bin).join(" ")'); do
-            node "$script" --help
-          done
+          node "$S/cli.ts" --help
+          node "$S/cli.ts" route M:feature:db --repo "$repo"
+      - name: Test the installed npm tarball
+        run: bash tests/package-smoke.sh
       - run: npm install -g @anthropic-ai/claude-code
       - run: claude plugin validate --strict .

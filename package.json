@@ -1,30 +1,49 @@
 {
   "name": "scholar-coordination",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Coordinate Claude Code, Codex and Gemini agents across Git worktrees and machines.",
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "gemini",
+    "coordination",
+    "scholarcal"
+  ],
+  "homepage": "https://github.com/ethanrxla/scholar-coordination#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ethanrxla/scholar-coordination.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ethanrxla/scholar-coordination/issues"
+  },
+  "license": "MIT",
+  "author": "ethanrxla",
   "type": "module",
   "engines": {
     "node": ">=22.18"
   },
   "bin": {
-    "scholar-coordination": "skills/scholar-coordination/scripts/cli.ts",
-    "sc-init": "skills/scholar-coordination/scripts/init.ts",
-    "sc-state-dir": "skills/scholar-coordination/scripts/state_dir.ts",
-    "sc-route": "skills/scholar-coordination/scripts/route.ts",
-    "sc-usage": "skills/scholar-coordination/scripts/usage.ts",
-    "sc-tracker": "skills/scholar-coordination/scripts/tracker.ts",
-    "sc-dag": "skills/scholar-coordination/scripts/dag.ts",
-    "sc-work-queue": "skills/scholar-coordination/scripts/work_queue.ts",
-    "sc-decision": "skills/scholar-coordination/scripts/decision.ts",
-    "sc-adr": "skills/scholar-coordination/scripts/adr.ts",
-    "sc-roadmap": "skills/scholar-coordination/scripts/roadmap.ts",
-    "sc-release": "skills/scholar-coordination/scripts/release.ts",
-    "sc-sprint": "skills/scholar-coordination/scripts/sprint.ts",
-    "sc-runner": "skills/scholar-coordination/scripts/runner.ts"
+    "scholar-coordination": "dist/scripts/cli.js"
+  },
+  "files": [
+    "dist/scripts/*.js",
+    "dist/templates",
+    "skills/scholar-coordination/references",
+    "skills/scholar-coordination/SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "provenance": true
   },
   "scripts": {
     "test": "node --test tests/",
     "typecheck": "tsc --noEmit",
-    "demo:check": "node examples/demo.ts --check"
+    "demo:check": "node examples/demo.ts --check",
+    "build": "tsc -p tsconfig.build.json && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('skills/scholar-coordination/templates', 'dist/templates', { recursive: true })\"",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

@@ -29,8 +29,6 @@ Full rules: [docs/PROTOCOL.md](docs/PROTOCOL.md). Runner setup: [references/runn
 
 Use Node.js 22.18 or later. From a checkout, run the TypeScript files directly. The plugin needs no build or dependency installation.
 
-For optional command-line shortcuts, run `npm link` from the repository root. Then `scholar-coordination route --help` and `sc-route --help` both run the routing CLI. Use `scholar-coordination --help` to list commands. The package is unpublished.
-
 ```sh
 # 1. per-project state (config.json, routing.json, ledger)
 node skills/scholar-coordination/scripts/init.ts /path/to/project
@@ -58,6 +56,27 @@ node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project run  
 **New here? Read the [user guide](docs/USER_GUIDE.md).** It follows a demo project through a coordinator's week with the real output of every command.
 
 ## Install
+
+### npm CLI
+
+Use Node.js 22.18 or later. From your Git repository, initialize the project without a global install.
+
+```sh
+npx scholar-coordination init .
+npx scholar-coordination route M:feature:db --repo .
+```
+
+For repeated use, install the CLI globally and set up a worker worktree.
+
+```sh
+npm i -g scholar-coordination
+scholar-coordination --help
+scholar-coordination init --lane /path/to/worktree
+```
+
+The lane command adds `AGENTS.md` and `GEMINI.md` and preserves existing files.
+
+### Claude Code plugin
 
 Plugins installed at user scope are shared by the terminal CLI, the Claude Desktop app (Code tab) and the VS Code extension, so install it once from any of them:
 
