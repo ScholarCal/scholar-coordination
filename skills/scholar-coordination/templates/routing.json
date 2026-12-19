@@ -4,31 +4,61 @@
   "lanes": {
     "claude": {
       "provider": "claude",
+      "transport": "ssh",
+      "host": "",
+      "command": ["claude", "-p"],
+      "usage_cap": 60,
+      "max_in_flight": 1,
       "model": "claude-opus-5-5",
       "notes": "Coordination, planning and risky reviews"
     },
     "codex-1": {
       "provider": "codex",
+      "transport": "ssh",
+      "host": "",
+      "command": ["codex", "exec"],
+      "usage_cap": 60,
+      "max_in_flight": 1,
       "model": "codex",
       "notes": "Builder"
     },
     "codex-2": {
       "provider": "codex",
+      "transport": "ssh",
+      "host": "",
+      "command": ["codex", "exec"],
+      "usage_cap": 60,
+      "max_in_flight": 1,
       "model": "codex",
       "notes": "Shared builder, check before every job"
     },
     "codex-3": {
       "provider": "codex",
+      "transport": "ssh",
+      "host": "",
+      "command": ["codex", "exec"],
+      "usage_cap": 60,
+      "max_in_flight": 1,
       "model": "codex",
       "notes": "Builder, keep a reserve"
     },
     "gemini-a": {
       "provider": "gemini",
+      "transport": "ssh",
+      "host": "",
+      "command": ["agy", "-p"],
+      "usage_cap": 80,
+      "max_in_flight": 1,
       "model": "gemini",
       "notes": "Research, documentation and spikes"
     },
     "gemini-b": {
       "provider": "gemini",
+      "transport": "ssh",
+      "host": "",
+      "command": ["agy", "-p"],
+      "usage_cap": 80,
+      "max_in_flight": 1,
       "model": "gemini",
       "notes": "Tests and first-pass reviews"
     }

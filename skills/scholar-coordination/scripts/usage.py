@@ -33,6 +33,8 @@ def percent(value):
 def parse_usage(provider, output):
     """Percentage used in the most constrained window. Unknown means full."""
     try:
+        if provider == "claude":
+            return percent(json.loads(output)["usedPercent"])
         if provider == "codex":
             data = json.loads(output)
             limits = data.get("rateLimits", data)
