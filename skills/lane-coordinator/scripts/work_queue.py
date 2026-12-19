@@ -15,12 +15,13 @@ rest, merged-but-open issues, unparsed dependencies and cycles. Read-only on Git
 --models     adds the routed model for each lane's next item (size from the story; kind/stack from `kind:` and
              `stack:` issue labels if present, otherwise the size default plus a reminder to check the stack floor).
 --data       uses a saved {"issues": [...], "prs": [...]} snapshot instead of calling gh (tests, offline).
+--emit-jobs FILE  writes ranked ready tickets as a JSON array for dispatch.
 --save-data  writes the fetched snapshot for later --data runs.
 """
 import json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dag
-from common import load_json, repo_root, resolve, state_dir
+from common import load_json, repo_root, route_ticket, state_dir
 
 
 def arg(name):
@@ -73,14 +74,20 @@ def read_adrs(root, adr_dir):
     return adrs
 
 
-def model_hint(node, issue, routing):
+def ticket_type(node, issue):
     labels = issue["labels"] if issue else []
     kind = next((l.split(":", 1)[1] for l in labels if l.startswith("kind:")), "feature")
     stack = next((l.split(":", 1)[1] for l in labels if l.startswith("stack:")), None)
+    return f"{node['size'] or 'M'}:{kind}:{stack or '?'}"
+
+
+def model_hint(node, issue, routing):
     if not node["size"]:
         return "model ? (no size)"
-    t = f"{node['size']}:{kind}:{stack or '?'}"
-    model = resolve(routing, t)
+    t = ticket_type(node, issue)
+    stack = not t.endswith(":?")
+    result = route_ticket(routing, t)
+    model = result["lane"] if "lanes" in routing else result["model"]
     return f"{t} → {model}" + ("" if stack else " (check stack floor)")
 
 
@@ -162,11 +169,50 @@ def models_section(r, data, routing):
     return "\n".join(hints) + "\n"
 
 
+def jobs(r, data, routing, cfg, root, lanes=None):
+    repo = (cfg.get("tracker") or {}).get("repo") or root
+    issues = {i["number"]: i for i in data["issues"]}
+    briefs = {}
+    queue = cfg.get("queue") or {}
+    if queue.get("source") == "backlog":
+        with open(os.path.join(root, queue["backlog"]), encoding="utf-8") as fh:
+            for section in re.split(r"(?m)(?=^#{1,3} )", fh.read()):
+                heading, _, body = section.partition("\n")
+                match = dag.HEADING.match(heading)
+                if match:
+                    briefs[match[1]] = body.strip()
+    focus = set(r.get("focus", r["nodes"]))
+    active = {l.zfill(2) for l in lanes or []}
+    ready = (n for n in r["nodes"].values() if n["ready"] and n["id"] in focus
+             and (not active or n["lane"] in active))
+    for node in sorted(ready, key=dag.score_key):
+        key = node["id"]
+        issue = issues.get(node["issue"], {})
+        result = route_ticket(routing, ticket_type(node, issue))
+        contract = "GEMINI.md" if result["provider"] == "gemini" else "AGENTS.md"
+        body = issue.get("body") or briefs.get(key, "")
+        prompt = f"{key} {node['title']}\n{body}".rstrip() + f"\n\nFollow {contract} in your worktree."
+        if result.get("review"):
+            prompt += f" Review required before merge: {result['review']}."
+        yield dict(key=key, repo=repo, branch="work/" + key.lstrip("#"), lane=result["lane"],
+                   provider=result["provider"], title=node["title"], prompt=prompt)
+
+
 def main():
     repo = arg("--repo")
     sd = state_dir(repo)
     lanes = [l.strip() for l in (arg("--lanes") or "").split(",") if l.strip()] or None
     r, data = compute(repo, lanes, arg("--data"), arg("--save-data"), focus=arg("--milestone"))
+
+    if arg("--emit-jobs"):
+        routing = load_json(os.path.join(sd, "routing.json"))
+        if not routing:
+            sys.exit(f"no routing.json in {sd}")
+        cfg = load_json(os.path.join(sd, "config.json"), {})
+        output = list(jobs(r, data, routing, cfg, repo_root(repo), lanes))
+        with open(arg("--emit-jobs"), "w", encoding="utf-8") as fh:
+            json.dump(output, fh, indent=2)
+            fh.write("\n")
 
     report = dag.render_report(r)
     if "--models" in sys.argv:
