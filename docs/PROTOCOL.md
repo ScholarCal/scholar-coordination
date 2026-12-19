@@ -7,6 +7,13 @@ map lives in the private ops folder (`codex_accounts.json`).
 
 ## Lanes
 
+A lane is one `(provider, account, machine)`. There is **no fixed number**: add as
+many accounts per provider as you have (Anthropic, OpenAI, Google, or any CLI
+agent that can run headless), each as one entry in `routing.json` `lanes` plus one
+row in your private account table. Nothing in the scripts assumes a count.
+
+Example setup (the one this fork was built for):
+
 | Label | Tool | Role |
 | --- | --- | --- |
 | `claude` | Hermes (Claude Max) | Coordinator: roadmap, tickets, briefs, decision records, risky reviews, merges, escalations |
@@ -17,7 +24,7 @@ map lives in the private ops folder (`codex_accounts.json`).
 
 ## Providers, accounts and machines
 
-Three providers, several accounts each, spread over machines joined by **Tailscale**:
+Example: three providers, several accounts each, spread over machines joined by **Tailscale** (any SSH-reachable machine works the same way):
 
 - **Anthropic:** Claude Max, which runs Hermes, the coordinator.
 - **OpenAI:** three Codex accounts (`codex-1`, `codex-2`, `codex-3`).
