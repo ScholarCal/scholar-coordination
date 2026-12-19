@@ -239,12 +239,20 @@ class Cli(unittest.TestCase):
             subprocess.run(["bash", os.path.join(SCRIPTS, "init.sh"), repo], check=True, env=env,
                            stdout=subprocess.DEVNULL)
             snap = os.path.join(repo, "snap.json")
+            jobs = os.path.join(repo, "jobs.json")
+            issues = IssuesSource().data()
+            issues[0]["body"] = "Build the schema."
             with open(snap, "w") as fh:
-                json.dump({"issues": IssuesSource().data(), "prs": []}, fh)
+                json.dump({"issues": issues, "prs": []}, fh)
             out = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "work_queue.py"), "--repo", repo,
-                                  "--data", snap, "--models"], check=True, env=env, capture_output=True, text=True)
+                                  "--data", snap, "--models", "--emit-jobs", jobs], check=True, env=env, capture_output=True, text=True)
+            with open(jobs) as fh:
+                job, = json.load(fh)
+            self.assertEqual((job["key"], job["branch"], job["provider"]), ("#1", "work/1", "codex"))
+            self.assertIn("Build the schema.", job["prompt"])
+            self.assertIn("AGENTS.md", job["prompt"])
             self.assertIn("**lane 01** (0 in progress): **#1** Auth schema", out.stdout)
-            self.assertIn("lane 01: #1 · M:feature:? → claude-haiku-5-5 (check stack floor)", out.stdout)
+            self.assertIn("lane 01: #1 · M:feature:? → codex-1 (check stack floor)", out.stdout)
 
 
 if __name__ == "__main__":

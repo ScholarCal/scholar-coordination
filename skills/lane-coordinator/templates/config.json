@@ -1,5 +1,6 @@
 {
   "integration_branch": "integration",
+  "usage_commands": {},
   "queue_cmd": null,
   "stack_order": [
     "sec",

@@ -6,7 +6,7 @@ Usage: python3 -I sprint.py [--repo PATH] [--today YYYY-MM-DD] [--apply]
 """
 import datetime as dt, json, os, statistics, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import state_dir, load_json, load_ledger, resolve, shift
+from common import state_dir, load_json, load_ledger, resolve, shift, provider_lanes, retry_lane
 
 
 def arg(name):
@@ -28,7 +28,7 @@ tickets = [r for r in load_ledger(sd) if r.get("kind") == "ticket" and r.get("da
 
 def stats(rows):
     n = len(rows)
-    fp = sum(1 for r in rows if r.get("first_pass")) / n if n else 0
+    fp = sum(1 for r in rows if r.get("first_pass") and not escalated(r)) / n if n else 0
     costs = [r["cost_usd"] for r in rows if isinstance(r.get("cost_usd"), (int, float))]
     return {"n": n, "first_pass": round(fp, 2),
             "reverts": sum(1 for r in rows if r.get("reverted_7d") is True),
@@ -36,12 +36,32 @@ def stats(rows):
             "cost_per": round(sum(costs) / len(costs), 2) if costs else None}
 
 
+def adjacent(ttype, label, step):
+    if "lanes" not in routing:
+        return shift(label, step)
+    if step > 0:
+        # Never promote routine work straight to Claude in a type-wide override.
+        return retry_lane(routing, label, 1)
+    provider = routing["lanes"][label]["provider"]
+    lower = {"claude": "codex", "codex": "gemini"}.get(provider)
+    for candidate in provider_lanes(routing, lower):
+        trial = dict(routing, overrides={ttype: candidate})
+        if resolve(trial, ttype) == candidate:
+            return candidate
+    return label
+
+
+def escalated(row):
+    return (row.get("attempt") or 0) > 0 or (row.get("escalations") or 0) > 0
+
+
+field = "lane" if "lanes" in routing else "model"
 moves = []
 for ttype in sorted({r.get("type") for r in tickets if r.get("type")}):
     cur = resolve(routing, ttype)
-    cheaper = shift(cur, -1)
-    on_cur = [r for r in tickets if r.get("type") == ttype and r.get("model") == cur]
-    on_cheap = [r for r in tickets if r.get("type") == ttype and r.get("model") == cheaper] if cheaper != cur else []
+    cheaper = adjacent(ttype, cur, -1)
+    on_cur = [r for r in tickets if r.get("type") == ttype and r.get(field) == cur]
+    on_cheap = [r for r in tickets if r.get("type") == ttype and r.get(field) == cheaper] if cheaper != cur else []
     sc, sk = stats(on_cur), stats(on_cheap)
     line = {"type": ttype, "current": cur, "on_current": sc, "on_cheaper": sk if on_cheap else None}
     if sk["n"] >= 5 and sk["first_pass"] >= 0.8 and sk["reverts"] == 0 and \
@@ -52,9 +72,9 @@ for ttype in sorted({r.get("type") for r in tickets if r.get("type")}):
         moves.append((ttype, cheaper))
     elif sc["n"] >= 5:
         last5 = on_cur[-5:]
-        esc = sum(1 for r in last5 if (r.get("escalations") or 0) > 0)
+        esc = sum(1 for r in last5 if escalated(r))
         if esc >= 2 or sc["first_pass"] < 0.5:
-            up = shift(cur, 1)
+            up = adjacent(ttype, cur, 1)
             if up != cur:
                 line["suggest"] = f"UP -> {up} (escalated {esc}/5, first_pass {sc['first_pass']})"
                 moves.append((ttype, up))

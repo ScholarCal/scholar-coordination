@@ -1,39 +1,50 @@
 #!/usr/bin/env python3
-"""Pick the model for a ticket.
+"""Resolve a size:kind:stack ticket or coordinator role."""
+import argparse
+import json
+import os
+import sys
 
-Usage: python3 -I route.py <size:kind:stack> [--issue N] [--repo PATH]
-       python3 -I route.py --role ci_watcher|helper|coordinator|planner|designer|reviewer
-Prints: model=<id> routed=<id> explore=<true|false>
-"""
-import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import state_dir, load_json, resolve, shift
+from common import describe, load_json, route_ticket, state_dir
 
 
-def arg(name):
-    a = sys.argv
-    return a[a.index(name) + 1] if name in a else None
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("ticket", nargs="?")
+    target.add_argument("--role")
+    parser.add_argument("--issue", type=int)
+    parser.add_argument("--attempt", type=int, default=0, help="number of prior failures")
+    parser.add_argument("--previous-lane")
+    parser.add_argument("--repo")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if args.attempt < 0:
+        parser.error("--attempt cannot be negative")
+    sd = state_dir(args.repo)
+    routing = load_json(os.path.join(sd, "routing.json"))
+    if routing is None:
+        parser.error(f"no routing.json in {sd}; run init.sh first")
+    if args.role:
+        if args.role not in routing["roles"]:
+            parser.error(f"unknown role {args.role}")
+        result = describe(routing, routing["roles"][args.role])
+    else:
+        cfg = load_json(os.path.join(sd, "config.json"), {})
+        modulo = int(cfg.get("exploration_modulo", 10))
+        explore = (args.ticket.split(":")[0] in ("S", "M") and args.issue is not None
+                   and modulo > 0 and args.issue % modulo == 0)
+        result = route_ticket(routing, args.ticket, explore, args.attempt, args.previous_lane)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        if "lanes" not in routing:
+            result.pop("provider")
+            result.pop("lane")
+        print(" ".join(f"{k}={str(v).lower() if isinstance(v, bool) else v}"
+                       for k, v in result.items() if v is not None))
 
 
-sd = state_dir(arg("--repo"))
-routing = load_json(os.path.join(sd, "routing.json"))
-if routing is None:
-    sys.exit(f"no routing.json in {sd}; run init.sh first")
-cfg = load_json(os.path.join(sd, "config.json"), {})
-
-role = arg("--role")
-if role:
-    if role not in routing["roles"]:
-        sys.exit(f"unknown role {role}; have: {', '.join(routing['roles'])}")
-    print(f"model={routing['roles'][role]}")
-    sys.exit(0)
-
-ttype = sys.argv[1]
-routed = resolve(routing, ttype)
-issue = arg("--issue")
-explore = (ttype.split(":")[0] in ("S", "M") and issue is not None
-           and int(issue) % int(cfg.get("exploration_modulo", 10)) == 0)
-model = shift(routed, -1) if explore else routed
-if model == routed:
-    explore = False  # already at the cheapest tier
-print(f"model={model} routed={routed} explore={'true' if explore else 'false'}")
+if __name__ == "__main__":
+    main()

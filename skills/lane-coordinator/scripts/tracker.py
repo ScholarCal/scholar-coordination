@@ -12,6 +12,7 @@ Usage: python3 -I tracker.py [--repo PATH] [--session NN] <command> ...
   claim N [--force]                                 claim a ticket for this session (race-safe)
   next [--lanes 01,02] [--milestone M] [--dry-run]  claim the best ready ticket from the DAG work queue
   status N STATE [--note TEXT] [--pr N] [--force]   move a ticket through the workflow
+  fail N --lane LABEL --note TEXT                   record failure and queue the next attempt
   release N [--note TEXT]                           give a claim back (status → todo)
   mine                                              this session's claimed tickets
   board [--milestone M] [--epic SLUG] [--json OUT]  status counts per milestone and epic, claims, stale and odd tickets
@@ -32,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dag
-from common import load_json, repo_root, state_dir
+from common import attempts, describe, load_json, repo_root, state_dir
 from ghapi import GitHub, GhError, detect_repo
 
 STATUSES = ["todo", "in-progress", "testing", "blocked", "merging", "merged", "staging", "deployed", "done",
@@ -158,6 +159,26 @@ def claim(gh, t, n, session, force=False):
         gh.comment(n, f"<!-- lane:release {me} -->\n↩︎ {me} lost the claim race to **{winner}**.")
         return {"claimed": False, "issue": n, "session": me, "winner": winner}
     return {"claimed": True, "issue": n, "session": me}
+
+
+def fail_ticket(gh, t, n, session, lane, note):
+    issue = gh.issue(n)
+    if issue["state"] != "open" or status_of(t, issue) not in HELD:
+        raise Fail("only active tickets can fail")
+    if str(session).zfill(2) != t["coordinator_session"] and session_label(t, session) not in holders(t, issue):
+        raise Fail("only the holder or coordinator can report failure")
+    if not note.strip():
+        raise Fail("provide failure notes for the next worker")
+    labels = list(issue["labels"])
+    count = attempts(labels) + 1
+    new = [f"attempt:{count}", f"failed-lane:{lane}"]
+    ensure_labels(gh, new)
+    gh.add_labels(n, new)
+    for old in labels:
+        if old.startswith(("attempt:", "failed-lane:")) and old not in new:
+            gh.remove_label(n, old)
+    set_status(gh, t, n, "todo", session, f"Attempt {count} failed on {lane}: {note}", force=True)
+    return dict(issue=n, attempt=count, lane=lane, status="todo")
 
 
 def set_status(gh, t, n, new, session=None, note=None, pr=None, force=False):
@@ -455,6 +476,10 @@ def main(argv=None):
     s.add_argument("--milestone")
     s = sub.add_parser("status"); s.add_argument("issue", type=int); s.add_argument("state")
     s.add_argument("--note"); s.add_argument("--pr", type=int); s.add_argument("--force", action="store_true")
+    s = sub.add_parser("fail")
+    s.add_argument("issue", type=int)
+    s.add_argument("--lane", required=True)
+    s.add_argument("--note", required=True)
     s = sub.add_parser("release"); s.add_argument("issue", type=int); s.add_argument("--note")
     sub.add_parser("mine")
     s = sub.add_parser("board"); s.add_argument("--milestone"); s.add_argument("--epic"); s.add_argument("--json")
@@ -500,6 +525,21 @@ def main(argv=None):
         out(next_ticket(gh, t, session, a.repo, lanes, a.dry_run, milestone=a.milestone))
     elif a.cmd == "status":
         out(set_status(gh, t, a.issue, a.state, session, a.note, a.pr, a.force))
+    elif a.cmd == "fail":
+        from work_queue import ticket_type
+        sd = state_dir(a.repo)
+        routing = load_json(os.path.join(sd, "routing.json"), {})
+        if a.lane not in routing.get("lanes", {}):
+            raise Fail("unknown lane")
+        issue = gh.issue(a.issue)
+        size = next((l[5:] for l in issue["labels"] if l.startswith("size:")), "M")
+        result = fail_ticket(gh, t, a.issue, session, a.lane, a.note)
+        row = dict(result, **describe(routing, a.lane), kind="ticket", ticket=f"#{a.issue}",
+                   type=ticket_type({"size": size}, issue), date=datetime.now().date().isoformat(),
+                   notes=a.note, first_pass=False, quota_before=None, quota_after=None)
+        with open(os.path.join(sd, "ledger.jsonl"), "a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps(row) + "\n")
+        out(result)
     elif a.cmd == "release":
         out(set_status(gh, t, a.issue, "todo", session, a.note or "released", force=True))
     elif a.cmd == "mine":

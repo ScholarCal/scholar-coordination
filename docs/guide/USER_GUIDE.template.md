@@ -223,7 +223,7 @@ How to read it:
 
 ## 10. Models and sprint end
 
-`route.py` picks the model for a ticket type (`size:kind:stack`). Here, money and security work never goes below Sonnet:
+`route.py` picks the model for a ticket type (`size:kind:stack`). Here, money, database and security work requires at least Codex and a Claude review:
 
 ```text
 {{route}}
@@ -236,7 +236,7 @@ $ sprint.py --today 2027-01-10
 {{sprint}}
 ```
 
-The five large UI tickets run on Haiku as the 10% exploration sample all passed review the first time, at about a fifth of the cost. So the suggestion is to move `L:feature:ui` down to Haiku. `--apply` writes that into `routing.json`.
+The sample ledger predates lane routing. Its Claude model history does not justify changing the new lane defaults. Review suggestions before using `--apply` to write overrides into `routing.json`.
 
 ---
 
