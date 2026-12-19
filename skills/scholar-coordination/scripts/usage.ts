@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { jsonLine } from "./common.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { appendFileSync } from "node:fs";
@@ -123,8 +124,8 @@ function main() {
   if (!a.lane) {
     if (!path || a.record !== undefined) fail("provide a transcript or --lane");
     const { per, summary } = transcript(path, a.since, a.until);
-    for (const [model, p] of per) console.log(JSON.stringify({ model, ...p }));
-    console.log(JSON.stringify(summary));
+    for (const [model, p] of per) console.log(jsonLine({ model, ...p }));
+    console.log(jsonLine(summary));
     return;
   }
   const sd = state_dir(a.repo),
@@ -136,7 +137,7 @@ function main() {
     ? null
     : sample(load_json(join(sd, "config.json"), {}), a.lane, provider);
   if (a.record === undefined) {
-    console.log(JSON.stringify({ lane: a.lane, provider, usedPercent: quota }));
+    console.log(jsonLine({ lane: a.lane, provider, usedPercent: quota }));
     return;
   }
   let row: Row;
@@ -166,7 +167,7 @@ function main() {
         ? summary.total_cost_usd
         : null;
   }
-  appendFileSync(join(sd, "ledger.jsonl"), JSON.stringify(row) + "\n");
-  console.log(JSON.stringify(row));
+  appendFileSync(join(sd, "ledger.jsonl"), jsonLine(row) + "\n");
+  console.log(jsonLine(row));
 }
 if (import.meta.main) main();

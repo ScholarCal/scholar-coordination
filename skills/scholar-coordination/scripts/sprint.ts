@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { jsonLine } from "./common.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -43,7 +44,7 @@ function adjacent(r: Row, type: string, label: string, step: number) {
     ) ?? label
   );
 }
-const print = (row: Row) => console.log(JSON.stringify(row));
+const print = (row: Row) => console.log(jsonLine(row));
 if (import.meta.main)
   runCli(() => {
     const { values: a } = options(

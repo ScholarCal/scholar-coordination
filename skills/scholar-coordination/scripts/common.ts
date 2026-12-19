@@ -133,3 +133,15 @@ export function route_ticket(
     explore: false,
   };
 }
+
+// Keep the established single-line JSON spacing without changing quoted data.
+export function jsonLine(value: unknown) {
+  return JSON.stringify(value)
+    .replace(/"(?:[^"\\]|\\.)*"|[:,]/g, (token) =>
+      token.length === 1 ? token + " " : token,
+    )
+    .replace(
+      /[\u007f-\uffff]/g,
+      (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+}

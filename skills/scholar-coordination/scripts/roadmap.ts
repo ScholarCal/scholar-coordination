@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { jsonLine } from "./common.ts";
 import * as fs from "node:fs";
 import * as paths from "node:path";
 import * as dag from "./dag.ts";
@@ -647,14 +648,14 @@ export function main(argv: any = process.argv.slice(2), client?: any): any {
   );
   if (a.cmd === "init") {
     if (fs.existsSync(path)) {
-      console.log(JSON.stringify({ roadmap: path, created: false }));
+      console.log(jsonLine({ roadmap: path, created: false }));
       return;
     }
     fs.mkdirSync(paths.dirname(path), { recursive: true });
     src = fileHandle(TEMPLATE);
     dst = fileHandle(path, "w");
     dst.write(src.read());
-    console.log(JSON.stringify({ roadmap: path, created: true }));
+    console.log(jsonLine({ roadmap: path, created: true }));
     return;
   }
   if (!fs.existsSync(path)) {

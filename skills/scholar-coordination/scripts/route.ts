@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { jsonLine } from "./common.ts";
 import { join } from "node:path";
 import {
   describe,
@@ -36,7 +37,7 @@ if (a.role) {
     ["S", "M"].includes(ticket.split(":")[0]);
   result = route_ticket(routing, ticket, explore, attempt, a["previous-lane"]);
 }
-if (a.json) console.log(JSON.stringify(result));
+if (a.json) console.log(jsonLine(result));
 else
   console.log(
     Object.entries(result)

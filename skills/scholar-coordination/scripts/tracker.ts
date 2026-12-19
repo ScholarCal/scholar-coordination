@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { jsonLine } from "./common.ts";
 import * as fs from "node:fs";
 import * as paths from "node:path";
 import * as dag from "./dag.ts";
@@ -1086,7 +1087,7 @@ export function main(
       quota_after: null,
     };
     ledger = fileHandle(paths.join(sd, "ledger.jsonl"), "a");
-    ledger.write(JSON.stringify(row) + "\n");
+    ledger.write(jsonLine(row) + "\n");
     out(result);
   } else if (a.cmd === "release") {
     out(
@@ -1104,13 +1105,11 @@ export function main(
   } else if (a.cmd === "mine") {
     me = session_label(t, session);
     out(
-      gh
-        .issues("open", [me])
-        .map((i: any) => ({
-          issue: i.number,
-          title: i.title,
-          status: status_of(t, i),
-        })),
+      gh.issues("open", [me]).map((i: any) => ({
+        issue: i.number,
+        title: i.title,
+        status: status_of(t, i),
+      })),
     );
   } else if (a.cmd === "board") {
     b = board(gh, t, a.milestone, a.epic);
