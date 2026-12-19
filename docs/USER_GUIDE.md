@@ -242,7 +242,7 @@ _none_
 
 ## Routed model per next item
 
-- lane 02: #18 · S:feature:? → claude-haiku-5-5 (check stack floor)
+- lane 02: #18 · S:feature:? → codex-1 (check stack floor)
 
 ```
 
@@ -575,28 +575,28 @@ How to read it:
 
 ## 10. Models and sprint end
 
-`route.py` picks the model for a ticket type (`size:kind:stack`). Here, money and security work never goes below Sonnet:
+`route.py` picks the model for a ticket type (`size:kind:stack`). Here, money, database and security work requires at least Codex and a Claude review:
 
 ```text
 $ route.py M:feature:money --issue 131
-model=claude-sonnet-5-5 routed=claude-sonnet-5-5 explore=false
+lane=codex-1 provider=codex model=codex review=claude routed=codex-1 explore=false
 $ route.py S:bug:ui
-model=claude-haiku-5-5 routed=claude-haiku-5-5 explore=false
+lane=codex-1 provider=codex model=codex routed=codex-1 explore=false
 $ route.py M:feature:api --issue 140
-model=claude-haiku-5-5 routed=claude-haiku-5-5 explore=false
+lane=codex-1 provider=codex model=codex routed=codex-1 explore=false
 $ route.py L:feature:ui
-model=claude-sonnet-5-5 routed=claude-sonnet-5-5 explore=false
+lane=codex-1 provider=codex model=codex routed=codex-1 explore=false
 ```
 
 At sprint end, `sprint.py` reads the ledger and suggests routing changes:
 
 ```text
 $ sprint.py --today 2027-01-10
-{"type": "L:feature:ui", "current": "claude-sonnet-5-5", "on_current": {"n": 3, "first_pass": 0.67, "reverts": 0, "unchecked_reverts": 0, "cost_per": 4.1}, "on_cheaper": {"n": 5, "first_pass": 1.0, "reverts": 0, "unchecked_reverts": 0, "cost_per": 0.8}, "suggest": "DOWN -> claude-haiku-5-5"}
-{"type": "M:feature:sec", "current": "claude-sonnet-5-5", "on_current": {"n": 1, "first_pass": 0.0, "reverts": 0, "unchecked_reverts": 0, "cost_per": 3.3}, "on_cheaper": null}
+{"type": "L:feature:ui", "current": "codex-1", "on_current": {"n": 0, "first_pass": 0, "reverts": 0, "unchecked_reverts": 0, "cost_per": null}, "on_cheaper": null}
+{"type": "M:feature:sec", "current": "codex-1", "on_current": {"n": 0, "first_pass": 0, "reverts": 0, "unchecked_reverts": 0, "cost_per": null}, "on_cheaper": null}
 ```
 
-The five large UI tickets run on Haiku as the 10% exploration sample all passed review the first time, at about a fifth of the cost. So the suggestion is to move `L:feature:ui` down to Haiku. `--apply` writes that into `routing.json`.
+The sample ledger predates lane routing. Its Claude model history does not justify changing the new lane defaults. Review suggestions before using `--apply` to write overrides into `routing.json`.
 
 ---
 

@@ -63,6 +63,8 @@ def shift(model, step):
 
 def resolve(routing, ticket_type):
     """Routed model for a type, before exploration."""
+    if "lanes" in routing:
+        return route_ticket(routing, ticket_type)["lane"]
     if ticket_type in routing.get("overrides", {}):
         return routing["overrides"][ticket_type]
     size, _kind, stack = (ticket_type.split(":") + ["", "", ""])[:3]
@@ -71,3 +73,36 @@ def resolve(routing, ticket_type):
     if floor and tier(floor) is not None and tier(model) is not None and tier(floor) > tier(model):
         model = floor
     return model
+
+
+PROVIDERS = ("gemini", "codex", "claude")
+
+
+def describe(routing, label):
+    if "lanes" not in routing:
+        return dict(lane="claude", provider="claude", model=label)
+    lane = routing["lanes"][label]
+    return dict(lane=label, provider=lane["provider"], model=lane["model"])
+
+
+def route_ticket(routing, ticket_type, explore=False):
+    if "lanes" not in routing:
+        routed = resolve(routing, ticket_type)
+        model = shift(routed, -1) if explore else routed
+        return dict(describe(routing, model), routed=routed, explore=model != routed)
+
+    size, kind, stack = (ticket_type.split(":") + ["", ""])[:3]
+    defaults = routing["size_default"]
+    label = (routing.get("overrides", {}).get(ticket_type)
+             or routing.get("kind", {}).get(kind) or defaults.get(size) or defaults["M"])
+    floor = routing.get("stack_floor", {}).get(stack)
+    review = None
+    if floor:
+        if isinstance(floor, dict):
+            review = floor.get("review")
+            floor = floor["lane"]
+        def rank(key):
+            return PROVIDERS.index(routing["lanes"][key]["provider"])
+        if rank(label) < rank(floor):
+            label = floor
+    return dict(describe(routing, label), review=review, routed=label, explore=False)

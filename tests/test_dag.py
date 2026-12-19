@@ -244,7 +244,7 @@ class Cli(unittest.TestCase):
             out = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "work_queue.py"), "--repo", repo,
                                   "--data", snap, "--models"], check=True, env=env, capture_output=True, text=True)
             self.assertIn("**lane 01** (0 in progress): **#1** Auth schema", out.stdout)
-            self.assertIn("lane 01: #1 · M:feature:? → claude-haiku-5-5 (check stack floor)", out.stdout)
+            self.assertIn("lane 01: #1 · M:feature:? → codex-1 (check stack floor)", out.stdout)
 
 
 if __name__ == "__main__":
