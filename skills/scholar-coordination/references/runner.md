@@ -1,8 +1,8 @@
 # Running a queue
 
 From the target checkout, set `S` to the absolute path of the installed skill's
-`scripts` directory. Run `bash "$S/init.sh"` and locate the project state with
-`python3 -I "$S/state_dir.py"`. Existing installs keep their `metrics` directory.
+`scripts` directory. Use Node.js 22.18+. Run `node "$S/init.ts"` and locate the project state with
+`node "$S/state_dir.ts"`. Existing installs keep their `metrics` directory.
 Copy missing options from [config.json](../templates/config.json) and
 [routing.json](../templates/routing.json) into that private directory. Keep job
 files, logs, addresses and credentials outside version control.
@@ -60,9 +60,9 @@ Review exported prompts before sending them to workers. With `JOBS` set to a
 private output path, run these commands from the project.
 
 ```sh
-python3 -I "$S/work_queue.py" --emit-jobs "$JOBS"
-python3 -I "$S/runner.py" enqueue --from-jobs "$JOBS"
-python3 -I "$S/runner.py" run
+node "$S/work_queue.ts" --emit-jobs "$JOBS"
+node "$S/runner.ts" enqueue --from-jobs "$JOBS"
+node "$S/runner.ts" run
 ```
 
 Enqueue skips active duplicates by repository and ticket key. Terminal jobs may

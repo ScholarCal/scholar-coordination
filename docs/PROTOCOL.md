@@ -5,6 +5,14 @@ Claude (Max plan) only on coordination, planning, risky reviews and the hardest
 problems. Account names and emails are **not** in this repo; the label → login
 map lives in the private ops folder (`codex_accounts.json`).
 
+## Running the coordinator
+
+Use Node.js 22.18+ on the coordinator and any worker running these scripts. Run
+`node skills/scholar-coordination/scripts/init.ts <repo>` once, then use
+`node skills/scholar-coordination/scripts/state_dir.ts <repo>` to locate the
+existing project state. Keep the same config, routing, ledger and queue files
+when upgrading. Stop any previous runner before starting the new one.
+
 ## Lanes
 
 A lane is one `(provider, account, machine)`. There is **no fixed number**: add as
@@ -67,7 +75,7 @@ need a higher tier.
 
 Every worker, whatever the model, follows `AGENTS.md` / `GEMINI.md` in its lane worktree:
 
-1. Claim the ticket (`tracker.py claim`), work only in the lane's worktree and branch.
+1. Claim the ticket (`tracker.ts claim`), work only in the lane's worktree and branch.
 2. Write or update tests; run them.
 3. Open or update a **draft** PR, then report `#N ready (head <sha>)`.
 4. Never merge, force-push, touch secrets or send email/messages.
@@ -83,9 +91,9 @@ Only the coordinator (Claude/Hermes) merges, after CI is green; risky stacks als
 
 ## How the pieces fit
 
-1. `work_queue.py --emit-jobs jobs.json` exports ready tickets with their routed lanes and briefs.
-2. `runner.py enqueue --from-jobs jobs.json` adds them to the project queue.
-3. `runner.py run` checks usage before dispatching each job through SSH or a ScholarCal device agent.
+1. `work_queue.ts --emit-jobs jobs.json` exports ready tickets with their routed lanes and briefs.
+2. `runner.ts enqueue --from-jobs jobs.json` adds them to the project queue.
+3. `runner.ts run` checks usage before dispatching each job through SSH or a ScholarCal device agent.
 4. A lane can forward a completed branch through a configured hook. The coordinator retains merge authority.
 
 See [runner configuration](../skills/scholar-coordination/references/runner.md) for the transport, usage and calendar settings.

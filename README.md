@@ -9,9 +9,9 @@ Based on [engineeringwiththeo/lane-coordinator](https://github.com/engineeringwi
 ## How it works
 
 ```
-tickets (GitHub issues)  →  route.py: pick a lane by size:kind:stack
-                         →  work_queue.py --emit-jobs: ready work as jobs
-                         →  runner.py: usage gate → dispatch over SSH or ScholarCal device agents
+tickets (GitHub issues)  →  route.ts: pick a lane by size:kind:stack
+                         →  work_queue.ts --emit-jobs: ready work as jobs
+                         →  runner.ts: usage gate → dispatch over SSH or ScholarCal device agents
                          →  worker opens a draft PR, reports "#N ready (head <sha>)"
                          →  coordinator reviews and merges
 ```
@@ -27,28 +27,32 @@ Full rules: [docs/PROTOCOL.md](docs/PROTOCOL.md). Runner setup: [references/runn
 
 ## Quick start (runner)
 
+Use Node.js 22.18 or later. From a checkout, run the TypeScript files directly. The plugin needs no build or dependency installation.
+
+For optional command-line shortcuts, run `npm link` from the repository root. Then `scholar-coordination route --help` and `sc-route --help` both run the routing CLI. Use `scholar-coordination --help` to list commands. The package is unpublished.
+
 ```sh
 # 1. per-project state (config.json, routing.json, ledger)
-bash skills/scholar-coordination/scripts/init.sh /path/to/project
+node skills/scholar-coordination/scripts/init.ts /path/to/project
 # 2. worker instructions into each lane's worktree
-bash skills/scholar-coordination/scripts/init.sh --lane /path/to/worktree
+node skills/scholar-coordination/scripts/init.ts --lane /path/to/worktree
 # 3. list your lanes and usage commands in routing.json / config.json, then:
-python3 skills/scholar-coordination/scripts/work_queue.py --repo /path/to/project --emit-jobs jobs.json
-python3 skills/scholar-coordination/scripts/runner.py --repo /path/to/project enqueue --from-jobs jobs.json
-python3 skills/scholar-coordination/scripts/runner.py --repo /path/to/project run   # stops when the queue is empty or a STOP file exists
+node skills/scholar-coordination/scripts/work_queue.ts --repo /path/to/project --emit-jobs jobs.json
+node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project enqueue --from-jobs jobs.json
+node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project run   # stops when the queue is empty or a STOP file exists
 ```
 
 ## Everything else it does
 
-- **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.py sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.py status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
+- **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.ts sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.ts status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
 - **Ticket tracking.** Milestone → epic → story → task as GitHub issues (stories and tasks are linked as sub-issues). Each ticket has one `status:*` label: todo, in-progress, testing, blocked, merging, merged, staging, deployed, done or cancelled. Sessions claim tickets with a `<project>-NN` tag; claims are race-safe and a session holds one ticket at a time. Only the coordinator merges and closes, and a session cleans up its worktree after its ticket merges.
-- **Decision registry.** Business (BDR), product (PDR), technical (ADR) and operational (ODR) decision records live in `docs/decisions`. They share one template (context, objective, options, decision, rationale, impact, success criteria, reversal conditions …), one lifecycle (proposed → under review → approved → implemented → validated, or superseded) and one generated index. Tickets wait on `BDR-001` until it's approved, `decision.py pending` ranks undecided records by the work they block, and `review` prompts you to mark them implemented and validate them. Briefs list each ticket's decisions, and PRs are checked against them. Records are never rewritten, only superseded.
+- **Decision registry.** Business (BDR), product (PDR), technical (ADR) and operational (ODR) decision records live in `docs/decisions`. They share one template (context, objective, options, decision, rationale, impact, success criteria, reversal conditions …), one lifecycle (proposed → under review → approved → implemented → validated, or superseded) and one generated index. Tickets wait on `BDR-001` until it's approved, `decision.ts pending` ranks undecided records by the work they block, and `review` prompts you to mark them implemented and validate them. Briefs list each ticket's decisions, and PRs are checked against them. Records are never rewritten, only superseded.
 - **Releases.** Periodically, the coordinator promotes `integration` into `main` with a "Release vX.Y.Z" PR whose notes come from the merged tickets. It then tags the merge commit `vX.Y.Z-rc.N` for staging, and once staging passes, tags the same commit `vX.Y.Z` for production. Tickets move merged → staging → deployed. Deploys run from optional hooks or from a CI workflow triggered by the release.
-- **DAG scheduler.** `work_queue.py` builds the dependency graph straight from the ticket tracker (stories, tasks, status labels, claims, epics, milestones), or from a markdown backlog, marks what's done from merged PRs, and gives each lane the ready item for the earliest milestone that unblocks the most work. A blocker is promoted to the milestone it blocks. Idle lanes borrow work, and the report flags blockers, cycles and merged-but-open issues.
+- **DAG scheduler.** `work_queue.ts` builds the dependency graph straight from the ticket tracker (stories, tasks, status labels, claims, epics, milestones), or from a markdown backlog, marks what's done from merged PRs, and gives each lane the ready item for the earliest milestone that unblocks the most work. A blocker is promoted to the milestone it blocks. Idle lanes borrow work, and the report flags blockers, cycles and merged-but-open issues.
 - **Model routing.** Each ticket gets a model from a per-project table, keyed on `size:kind:stack` (for example `M:feature:db`). Risky stacks (auth, migrations, money) have a model floor.
 - **Gated merges.** A CI-watcher agent reports `#N ready (head <sha>)`. The coordinator reviews that head and merges it itself, so sub-agents never merge.
 - **Ledger.** Every worker session and merged ticket is logged to `ledger.jsonl`: cost, review rounds, escalations and reverts.
-- **Sprint tuning.** `sprint.py` suggests moving a ticket type down a tier when the cheaper model has a proven record (≥5 tickets, ≥80% first pass, no reverts, cheaper), and up a tier when it struggles. 10% of S and M tickets run one tier cheaper to gather that evidence.
+- **Sprint tuning.** `sprint.ts` suggests moving a ticket type down a tier when the cheaper model has a proven record (≥5 tickets, ≥80% first pass, no reverts, cheaper), and up a tier when it struggles. 10% of S and M tickets run one tier cheaper to gather that evidence.
 - **Review patterns.** Defects found twice go into a shared `review-patterns.md` that every worker brief links.
 
 **New here? Read the [user guide](docs/USER_GUIDE.md).** It follows a demo project through a coordinator's week with the real output of every command.
@@ -76,8 +80,8 @@ The terminal `claude` command doesn't come with Claude Desktop or the VS Code ex
 Clone this repo and run the following from its root. Replace the paths with your main project checkout and a worker worktree. Repeat the second command for each worker.
 
 ```sh
-bash skills/scholar-coordination/scripts/init.sh /path/to/project
-bash skills/scholar-coordination/scripts/init.sh --lane /path/to/worktree
+node skills/scholar-coordination/scripts/init.ts /path/to/project
+node skills/scholar-coordination/scripts/init.ts --lane /path/to/worktree
 ```
 
 Codex reads `AGENTS.md` and Gemini reads `GEMINI.md`. The installer preserves existing files. If you already have instructions, merge the relevant [worker contract](skills/scholar-coordination/templates/) by hand. Give each worker the absolute scripts path in its brief.
@@ -102,10 +106,10 @@ The skill loads by itself when you talk about lanes, tickets, the roadmap, ADRs 
 ```
 
 Claude then:
-- runs `init.sh` to create the per-project state;
+- runs `init.ts` to create the per-project state;
 - fills in `config.json` with you: the integration branch, the tracker's project name and milestone mode, and the release settings;
-- runs `tracker.py setup` to create the labels and `decision.py init` to create the decision registry;
-- writes `docs/roadmap.md` with you, then runs `roadmap.py sync --apply`;
+- runs `tracker.ts setup` to create the labels and `decision.ts init` to create the decision registry;
+- writes `docs/roadmap.md` with you, then runs `roadmap.ts sync --apply`;
 - breaks the first milestone's epics into stories.
 
 Release automation needs separate `integration` and `main` branches.
@@ -116,7 +120,7 @@ Release automation needs separate `integration` and `main` branches.
 git worktree add -b lane/03 ../<project>-03 origin/integration
 ```
 
-Open Claude Code in that folder and ask it to "pick up the next ticket". It follows the worker protocol: `tracker.py next` → testing → merging → report ready → `cleanup` after the coordinator merges.
+Open Claude Code in that folder and ask it to "pick up the next ticket". It follows the worker protocol: `tracker.ts next` → testing → merging → report ready → `cleanup` after the coordinator merges.
 
 **3. Run the coordinator loop** from session 00. Ask for things like:
 - "roadmap status"
@@ -144,43 +148,45 @@ Claude stays on coordination (planning, briefs, decision records, risky reviews,
 To set up a Codex or Gemini worker lane, copy `AGENTS.md` and `GEMINI.md` into its worktree:
 
 ```
-bash skills/scholar-coordination/scripts/init.sh --lane ../<project>-03
+node skills/scholar-coordination/scripts/init.ts --lane ../<project>-03
 ```
 
 Open the lane worktree in Codex or Gemini — it reads `AGENTS.md` or `GEMINI.md` automatically — and ask it to "pick up the next ticket". It follows the same worker contract (`claim` → `testing` → draft PR → `merging` → report `#N ready (head <sha>)` → `cleanup` after merge), never merges or force-pushes, and stops with `CONTINUE NEEDED: <what remains>` if it runs low on usage or time.
 
 ## Scripts
 
-All scripts are in `skills/scholar-coordination/scripts/` and use only the Python 3 standard library.
+All scripts are in `skills/scholar-coordination/scripts/` and use only Node.js built-ins. Run each command below with `node skills/scholar-coordination/scripts/<script>.ts`.
 
 | Script | Use |
 |---|---|
-| `roadmap.py <init\|check\|sync [--apply]\|status>` | The plan: sync milestones and epics to GitHub, and the per-milestone status and forecast. See [references/roadmap.md](skills/scholar-coordination/references/roadmap.md). |
-| `tracker.py <setup\|epic\|story\|task\|claim\|next\|status\|release\|mine\|board\|deployed\|cleanup>` | Create and move tickets, claim work, see the board. See [references/tracker.md](skills/scholar-coordination/references/tracker.md). |
-| `decision.py <init\|new\|status\|list\|index\|pending\|review\|for-ticket\|check --pr N>` | The decision registry: draft and record BDR/PDR/ADR/ODR decisions, rank what's blocking work, lifecycle upkeep, briefs and the review gate. See [references/decisions.md](skills/scholar-coordination/references/decisions.md). |
-| `adr.py …` | Legacy `docs/adr/NNNN-slug.md` folders. See [references/adr.md](skills/scholar-coordination/references/adr.md). |
-| `release.py <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/scholar-coordination/references/release.md). |
-| `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
-| `init.sh [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
-| `route.py <size:kind:stack> [--issue N] [--json]` | Print the lane, provider and model for a ticket. `--role helper` prints a role's lane. |
-| `runner.py [--repo PATH] <enqueue --from-jobs FILE\|run>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
-| `sprint.py [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
-| `usage.py <transcript.jsonl>` | Token and API-equivalent cost of a Claude transcript, plus per-provider quota readers (Codex, Gemini) used by routing and the runner. |
+| `roadmap.ts <init\|check\|sync [--apply]\|status>` | The plan: sync milestones and epics to GitHub, and the per-milestone status and forecast. See [references/roadmap.md](skills/scholar-coordination/references/roadmap.md). |
+| `tracker.ts <setup\|epic\|story\|task\|claim\|next\|status\|release\|mine\|board\|deployed\|cleanup>` | Create and move tickets, claim work, see the board. See [references/tracker.md](skills/scholar-coordination/references/tracker.md). |
+| `decision.ts <init\|new\|status\|list\|index\|pending\|review\|for-ticket\|check --pr N>` | The decision registry: draft and record BDR/PDR/ADR/ODR decisions, rank what's blocking work, lifecycle upkeep, briefs and the review gate. See [references/decisions.md](skills/scholar-coordination/references/decisions.md). |
+| `adr.ts …` | Legacy `docs/adr/NNNN-slug.md` folders. See [references/adr.md](skills/scholar-coordination/references/adr.md). |
+| `release.ts <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/scholar-coordination/references/release.md). |
+| `work_queue.ts [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
+| `init.ts [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
+| `route.ts <size:kind:stack> [--issue N] [--json]` | Print the lane, provider and model for a ticket. `--role helper` prints a role's lane. |
+| `runner.ts [--repo PATH] <enqueue --from-jobs FILE\|run>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
+| `sprint.ts [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
+| `usage.ts <transcript.jsonl>` | Token and API-equivalent cost of a Claude transcript, plus per-provider quota readers (Codex, Gemini) used by routing and the runner. |
 
-Dollar figures apply to Claude only and use Anthropic API list prices and are for comparing models, not for reconciling a bill. Update `PRICES` in `usage.py` when prices change.
+Dollar figures apply to Claude only and use Anthropic API list prices and are for comparing models, not for reconciling a bill. Update `prices` in `usage.ts` when prices change.
 
 ## Tests
 
 ```
-python3 -I -m unittest discover -s tests
-python3 -I examples/demo.py --check    # the user guide matches the real outputs
+npm ci
+npm run typecheck
+npm test
+npm run demo:check    # the user guide matches the real outputs
 ```
 
-After changing an output, run `python3 -I examples/demo.py` to regenerate `docs/USER_GUIDE.md`. Edit `docs/guide/USER_GUIDE.template.md`, never the generated file.
+After changing an output, run `node examples/demo.ts` to regenerate `docs/USER_GUIDE.md`. Edit `docs/guide/USER_GUIDE.template.md`, never the generated file.
 
 ## Requirements
 
-`python3` (standard library only), `git`, and `gh`. Plus the agent CLIs you use: Claude Code, Codex and/or Antigravity (`agy`). SSH access to remote lanes (Tailscale recommended), or a ScholarCal account for device agents and calendar entries — both optional.
+Node.js 22.18+, `git`, and `gh`. Plus the agent CLIs you use: Claude Code, Codex and/or Antigravity (`agy`). SSH access to remote lanes (Tailscale recommended), or a ScholarCal account for device agents and calendar entries — both optional.
 
 ## License
 

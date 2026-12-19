@@ -8,19 +8,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install -g @anthropic-ai/claude-code
-      - run: claude plugin validate --strict .
-      - run: python3 -I -m unittest discover -s tests -v
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - name: User guide matches the real outputs
-        run: python3 -I examples/demo.py --check
+        run: npm run demo:check
       - name: Script smoke test
         run: |
           S=skills/scholar-coordination/scripts
-          git config --global init.defaultBranch main
-          mkdir -p /tmp/demo && git -C /tmp/demo init -q
-          bash $S/init.sh /tmp/demo
-          python3 -I $S/route.py M:feature:db --repo /tmp/demo | grep -q 'provider=codex model=codex review=claude'
-          python3 -I $S/route.py S:bug:ui --issue 120 --repo /tmp/demo | grep -q 'explore=false'
-          python3 -I $S/sprint.py --repo /tmp/demo
-          echo '{"issues":[],"prs":[]}' > /tmp/snap.json
-          python3 -I $S/work_queue.py --repo /tmp/demo --data /tmp/snap.json
+          export HOME="$(mktemp -d)"
+          repo="$HOME/demo"
+          git init -q -b main "$repo"
+          node "$S/init.ts" "$repo"
+          node "$S/route.ts" M:feature:db --repo "$repo" | grep -q 'provider=codex model=codex review=claude'
+          node "$S/route.ts" S:bug:ui --issue 120 --repo "$repo" | grep -q 'explore=false'
+          node "$S/sprint.ts" --repo "$repo"
+          echo '{"issues":[],"prs":[]}' > "$HOME/snap.json"
+          node "$S/work_queue.ts" --repo "$repo" --data "$HOME/snap.json" --emit-jobs "$HOME/jobs.json"
+          node "$S/runner.ts" --repo "$repo" enqueue --from-jobs "$HOME/jobs.json"
+          node "$S/runner.ts" --repo "$repo" run
+          for script in $(node -p 'Object.values(require("./package.json").bin).join(" ")'); do
+            node "$script" --help
+          done
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate --strict .

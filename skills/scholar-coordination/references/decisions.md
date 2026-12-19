@@ -1,4 +1,4 @@
-# The decision registry (`scripts/decision.py`)
+# The decision registry (`scripts/decision.ts`)
 
 An ADR records why the code works the way it does. A product also needs to record why the **business**, the **product** and the **operation** work the way they do. The registry holds all four kinds in one format, with one lifecycle and one index, so that knowledge survives pivots, team changes and changes of leadership.
 
@@ -74,7 +74,7 @@ Proposed ⇄ Under Review ──▶ Approved ──▶ Implemented ──▶ Val
 ## In the coordinator loop
 
 1. **Roadmap:** an epic that rests on a decision says so with `Depends on: BDR-001`. Its stories and tasks inherit that dependency.
-2. **Plan:** blocked tickets name their decision. `DEC pending` and `roadmap.py status` show which decisions hold up which milestone.
+2. **Plan:** blocked tickets name their decision. `DEC pending` and `roadmap.ts status` show which decisions hold up which milestone.
 3. **Brief:** include `DEC for-ticket N`. Sessions follow those decisions. When they hit an unmade decision, they block the ticket and draft a record; they never decide it in code.
 4. **Review:** run `DEC check --pr P` before reading the diff.
 5. **Weekly and at sprint end:** run `DEC review`, and act on what it lists.
@@ -83,6 +83,6 @@ Proposed ⇄ Under Review ──▶ Approved ──▶ Implemented ──▶ Val
 
 A project that already has `docs/adr/NNNN-slug.md` (see `adr.md`) keeps it:
 - those ADRs (`ADR-0051`) appear in the registry index and gate work in the same way;
-- `DEC status ADR-0051 approved` writes them in their own format through `adr.py`.
+- `DEC status ADR-0051 approved` writes them in their own format through `adr.ts`.
 
 New technical decisions can go in the registry as `ADR-001`, `ADR-002` …. Four-digit `ADR-NNNN` IDs stay reserved for the legacy folder.

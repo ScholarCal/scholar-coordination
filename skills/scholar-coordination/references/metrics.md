@@ -11,7 +11,7 @@ The coordinator owns these files. Workers never edit them.
 
 Examples: `M:feature:db`, `S:bug:ui`, `L:feature:sec`.
 
-## Routing resolution (`route.py`)
+## Routing resolution (`route.ts`)
 
 1. If `overrides[type]` exists, use it.
 2. Otherwise use the more expensive of `size_default[size]` and `stack_floor[stack]` (if that stack has a floor).
@@ -21,9 +21,9 @@ Tiers, cheapest first: haiku < sonnet < opus.
 
 ## Ledger rows (`ledger.jsonl`)
 
-Set `usage_commands` in private config.json to argv arrays keyed by lane (preferred) or provider, e.g. `{"gemini-a":["agy","usage"]}`. Run on the correct account host or configure a remote command. Before each job run `usage.py --lane LABEL`. Save `usedPercent` and skip Codex at 60% or above and Gemini above 80%. Missing or unreadable quota returns 100.
+Set `usage_commands` in private config.json to argv arrays keyed by lane (preferred) or provider, e.g. `{"gemini-a":["agy","usage"]}`. Run on the correct account host or configure a remote command. Before each job run `usage.ts --lane LABEL`. Save `usedPercent` and skip Codex at 60% or above and Gemini above 80%. Missing or unreadable quota returns 100.
 
-Afterward run `usage.py --lane LABEL --quota-before PERCENT --record '{"ticket":"#42","type":"M:feature:api"}'` with the ticket metrics. This samples again and appends provider, lane, model, quota_before and quota_after. For Claude pass the transcript path instead of a quota. Claude quotas are null and only Claude rows carry cost_usd.
+Afterward run `usage.ts --lane LABEL --quota-before PERCENT --record '{"ticket":"#42","type":"M:feature:api"}'` with the ticket metrics. This samples again and appends provider, lane, model, quota_before and quota_after. For Claude pass the transcript path instead of a quota. Claude quotas are null and only Claude rows carry cost_usd.
 
 ```json
 {"kind":"session","date":"YYYY-MM-DD","agent":"<task id>","role":"lane|merger|planner|helper","model":"claude-sonnet-5-5","tickets":["E40-S14"],"in":0,"out":0,"cache_read":0,"cache_write":0,"cost_usd":0.0,"minutes":0,"tests":{"passed":0,"failed":0}}
@@ -50,4 +50,4 @@ For each ticket type:
 
 ## Cost note
 
-`usage.py` prices at Anthropic first-party API list rates and dedupes repeated usage by message id. A subscription bills differently, so use it to compare models, not to reconcile an invoice. Update `PRICES` when list prices change.
+`usage.ts` prices at Anthropic first-party API list rates and dedupes repeated usage by message id. A subscription bills differently, so use it to compare models, not to reconcile an invoice. Update `prices` when list prices change.

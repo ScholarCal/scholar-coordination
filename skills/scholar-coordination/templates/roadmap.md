@@ -5,8 +5,8 @@ The plan above everything else. Milestones are listed in delivery order (that or
 Under each "## Milestone" heading put Due/Goal/Exit lines. Each "### key — Title" under it is an epic: it becomes
 (or matches) the GitHub issue labelled type:epic + epic:<key>. An epic may carry Lane: and Depends on: lines; any
 other text under it becomes the epic issue's description.
-Change the plan here, then run `roadmap.py sync` to see the GitHub changes, and `roadmap.py sync --apply` to make
-them. Stories and tasks are created under the epics with tracker.py.
+Change the plan here, then run `roadmap.ts sync` to see the GitHub changes, and `roadmap.ts sync --apply` to make
+them. Stories and tasks are created under the epics with tracker.ts.
 -->
 
 ## M1 — Foundation

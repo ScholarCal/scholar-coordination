@@ -1,10 +1,10 @@
 # scholar-coordination user guide
 
-This guide follows a fictional project, **acme**, through a coordinator's week. Every output below is real: `examples/demo.py` builds acme on an in-memory GitHub, runs the plugin's commands, and pastes their output here. CI fails if this page drifts from what the code prints.
+This guide follows a fictional project, **acme**, through a coordinator's week. Every output below is real: `examples/demo.ts` builds acme on an in-memory GitHub, runs the plugin's commands, and pastes their output here. CI fails if this page drifts from what the code prints.
 
-In Claude Code you rarely type these commands yourself. You ask the coordinator ("roadmap status", "plan the lanes", "review #120"), and it runs them. They're shown so you know what's happening and can run them yourself. Each is `python3 -I ${CLAUDE_SKILL_DIR}/scripts/<script>`; the guide drops that prefix.
+In Claude Code you rarely type these commands yourself. You ask the coordinator ("roadmap status", "plan the lanes", "review #120"), and it runs them. They're shown so you know what's happening and can run them yourself. Use Node.js 22.18+. Each command starts with `node ${CLAUDE_SKILL_DIR}/scripts/` followed by the script name. The examples omit that prefix.
 
-A lane pairs an account with a machine. To use Codex or Gemini workers, run `init.sh --lane <worktree>` to install `AGENTS.md` and `GEMINI.md`. Map each lane in `routing.json`. The [optional runner](../skills/scholar-coordination/references/runner.md) can dispatch the jobs exported by `work_queue.py --emit-jobs jobs.json`.
+A lane pairs an account with a machine. To use Codex or Gemini workers, run `init.ts --lane <worktree>` to install `AGENTS.md` and `GEMINI.md`. Map each lane in `routing.json`. The [optional runner](../skills/scholar-coordination/references/runner.md) can dispatch the jobs exported by `work_queue.ts --emit-jobs jobs.json`.
 
 **Roles:**
 - **Coordinator (session 00):** opened at the repo's main checkout. It plans, records decisions with their owners, reviews, merges, releases and closes tickets.
@@ -27,10 +27,10 @@ A lane pairs an account with a machine. To use Codex or Gemini workers, run `ini
 {{roadmap_file}}
 ```
 
-`roadmap.py sync` shows what GitHub needs in order to match the file. `roadmap.py sync --apply` does it.
+`roadmap.ts sync` shows what GitHub needs in order to match the file. `roadmap.ts sync --apply` does it.
 
 ```text
-$ roadmap.py sync
+$ roadmap.ts sync
 {{sync_plan}}
 ```
 
@@ -45,7 +45,7 @@ Run it again after editing the file. It only moves, updates or creates: it never
 Each new ticket copies its parent's epic, feature, milestone and lane tags. A task becomes a GitHub sub-issue of its story, and a story becomes a sub-issue of its epic. Every ticket starts as `status:todo`:
 
 ```text
-$ tracker.py task "Avatar crop and resize" --story 9 --size S
+$ tracker.ts task "Avatar crop and resize" --story 9 --size S
 {{create_result}}
 ```
 
@@ -56,13 +56,13 @@ A story that has tasks becomes a **container**: sessions claim its tasks, never 
 On Monday morning, each worker session asks for its next ticket. Its session number comes from its worktree folder name (`acme-01` is session 01).
 
 ```text
-$ tracker.py next                       # in ~/code/acme-01
+$ tracker.ts next                       # in ~/code/acme-01
 {{next_01}}
 
-$ tracker.py next                       # in ~/code/acme-02
+$ tracker.ts next                       # in ~/code/acme-02
 {{next_02}}
 
-$ tracker.py next                       # in ~/code/acme-03
+$ tracker.ts next                       # in ~/code/acme-03
 {{next_03}}
 ```
 
@@ -71,14 +71,14 @@ Lane 03 gets nothing because everything in billing waits on **BDR-001**, the pri
 A session moves its own ticket through `in-progress → testing → merging`. `blocked` requires a note:
 
 ```text
-$ tracker.py status 10 blocked --note "waits on storage credentials from ops"
+$ tracker.ts status 10 blocked --note "waits on storage credentials from ops"
 {{status_blocked}}
 ```
 
 The tracker refuses any move a session isn't allowed to make. Only the coordinator merges:
 
 ```text
-$ tracker.py status 6 merged            # from session 01
+$ tracker.ts status 6 merged            # from session 01
 {{status_refused}}
 ```
 
@@ -90,10 +90,10 @@ Every move leaves a comment on the issue, which serves as both the audit trail a
 
 ## 4. Planning: the dependency graph
 
-`work_queue.py` builds the dependency graph from the tracker's tickets, decision records and milestones, then ranks what's ready for each lane. With `--models`, it also says which model each lane's next item should use.
+`work_queue.ts` builds the dependency graph from the tracker's tickets, decision records and milestones, then ranks what's ready for each lane. With `--models`, it also says which model each lane's next item should use.
 
 ```text
-$ work_queue.py --lanes 01,02,03,04 --models
+$ work_queue.ts --lanes 01,02,03,04 --models
 {{queue}}
 ```
 
@@ -109,7 +109,7 @@ Every decision that shapes the product lives in one registry, `docs/decisions/`,
 ```text
 {{dec_new_cmds}}
 
-$ decision.py status BDR-001 under-review --note "testing the 25-seat threshold with five customers"
+$ decision.ts status BDR-001 under-review --note "testing the 25-seat threshold with five customers"
 {{dec_status}}
 ```
 
@@ -128,7 +128,7 @@ The generated index, `docs/decisions/README.md`, is the single source of truth:
 `pending` ranks the undecided records by how much work waits on them, directly and downstream. This is what the coordinator takes to each Decision Owner:
 
 ```text
-$ decision.py pending
+$ decision.ts pending
 {{dec_pending}}
 ```
 
@@ -137,54 +137,54 @@ $ decision.py pending
 - one past its review date gets its **Reversal Conditions** checked, or is **validated** against its Success Criteria.
 
 ```text
-$ decision.py review
+$ decision.ts review
 {{dec_review}}
 ```
 
 When briefing a session, the coordinator includes the decisions the ticket, its story and its epic rely on:
 
 ```text
-$ decision.py for-ticket 13
+$ decision.ts for-ticket 13
 {{dec_for_ticket}}
 ```
 
-A warning here means the ticket isn't ready to claim, which is why the planner keeps it blocked. When requirements change, a decision is never edited. A new record supersedes it (`decision.py new BDR … --supersedes BDR-001`, then `status BDR-001 superseded --by BDR-002`), and both keep their history.
+A warning here means the ticket isn't ready to claim, which is why the planner keeps it blocked. When requirements change, a decision is never edited. A new record supersedes it (`decision.ts new BDR … --supersedes BDR-001`, then `status BDR-001 superseded --by BDR-002`), and both keep their history.
 
 ## 6. The board
 
 ```text
-$ tracker.py board
+$ tracker.ts board
 {{board}}
 ```
 
-The storage task has been blocked since Friday with no update. It shows as a **stale claim** for the coordinator to chase or release (`tracker.py release 10`).
+The storage task has been blocked since Friday with no update. It shows as a **stale claim** for the coordinator to chase or release (`tracker.ts release 10`).
 
 ## 7. Review
 
 Before reviewing the diff, the coordinator runs the decision gate:
 
 ```text
-$ decision.py check --pr 120
+$ decision.ts check --pr 120
 {{dec_check_ok}}
 
-$ decision.py check --pr 121
+$ decision.ts check --pr 121
 {{dec_check_bad}}
 ```
 
-PR 121 tried to approve the pricing decision itself. Only the coordinator records decisions, once their owner has decided, so the check fails (exit code 1). The coordinator sends the PR back with `tracker.py status N in-progress --note "…"`.
+PR 121 tried to approve the pricing decision itself. Only the coordinator records decisions, once their owner has decided, so the check fails (exit code 1). The coordinator sends the PR back with `tracker.ts status N in-progress --note "…"`.
 
-When a PR is clean, the coordinator merges it and runs `tracker.py --session 00 status N merged --pr P`. The session then runs `tracker.py cleanup` and claims its next ticket.
+When a PR is clean, the coordinator merges it and runs `tracker.ts --session 00 status N merged --pr P`. The session then runs `tracker.ts cleanup` and claims its next ticket.
 
 ## 8. Releases
 
 Releases go from `integration` to `main`. Then a release-candidate tag goes to staging, and that same commit is tagged for production.
 
 ```text
-$ release.py plan
+$ release.ts plan
 {{release_plan}}
 ```
 
-`release.py promote` opens the release PR. Its body links tickets with `Refs`, so GitHub doesn't close them itself:
+`release.ts promote` opens the release PR. Its body links tickets with `Refs`, so GitHub doesn't close them itself:
 
 ```markdown
 {{promote_body}}
@@ -193,28 +193,28 @@ $ release.py plan
 The coordinator merges the PR with a merge commit (never squash), then tags it for staging:
 
 ```text
-$ release.py staging --pr 19
+$ release.ts staging --pr 19
 {{staging}}
 ```
 
 Once staging has been checked, the same commit is tagged for production:
 
 ```text
-$ release.py prod
+$ release.ts prod
 {{prod}}
 ```
 
 The landing page has since been promoted as `v0.2.0` and is on staging:
 
 ```text
-$ release.py status
+$ release.ts status
 {{release_status}}
 ```
 
 ## 9. Roadmap status: everything in one view
 
 ```text
-$ roadmap.py status
+$ roadmap.ts status
 {{roadmap_status}}
 ```
 
@@ -225,16 +225,16 @@ How to read it:
 
 ## 10. Models and sprint end
 
-`route.py` picks the model for a ticket type (`size:kind:stack`). Here, money, database and security work requires at least Codex and a Claude review:
+`route.ts` picks the model for a ticket type (`size:kind:stack`). Here, money, database and security work requires at least Codex and a Claude review:
 
 ```text
 {{route}}
 ```
 
-At sprint end, `sprint.py` reads the ledger and suggests routing changes:
+At sprint end, `sprint.ts` reads the ledger and suggests routing changes:
 
 ```text
-$ sprint.py --today 2027-01-10
+$ sprint.ts --today 2027-01-10
 {{sprint}}
 ```
 
@@ -246,12 +246,12 @@ The sample ledger predates lane routing. Its Claude model history does not justi
 
 | Script | Commands |
 |---|---|
-| `roadmap.py` | `init`, `check`, `sync [--apply]`, `status [--json]` |
-| `tracker.py` | `setup`, `milestone`, `epic`, `story`, `task`, `claim`, `next [--milestone]`, `status`, `release`, `mine`, `board`, `deployed`, `cleanup` |
-| `work_queue.py` | `[--lanes] [--milestone] [--models] [--json]` |
-| `decision.py` | `init`, `new`, `status`, `list`, `index`, `pending`, `review`, `for-ticket`, `check --pr [--coordinator]` |
-| `adr.py` | legacy `docs/adr/NNNN` folders only |
-| `release.py` | `plan`, `promote`, `staging --pr`, `prod [--done]`, `status` |
-| `route.py` / `sprint.py` / `usage.py` | model routing, sprint-end tuning, transcript cost |
+| `roadmap.ts` | `init`, `check`, `sync [--apply]`, `status [--json]` |
+| `tracker.ts` | `setup`, `milestone`, `epic`, `story`, `task`, `claim`, `next [--milestone]`, `status`, `release`, `mine`, `board`, `deployed`, `cleanup` |
+| `work_queue.ts` | `[--lanes] [--milestone] [--models] [--json]` |
+| `decision.ts` | `init`, `new`, `status`, `list`, `index`, `pending`, `review`, `for-ticket`, `check --pr [--coordinator]` |
+| `adr.ts` | legacy `docs/adr/NNNN` folders only |
+| `release.ts` | `plan`, `promote`, `staging --pr`, `prod [--done]`, `status` |
+| `route.ts` / `sprint.ts` / `usage.ts` | model routing, sprint-end tuning, transcript cost |
 
 Details are in `skills/scholar-coordination/references/`: `roadmap.md`, `tracker.md`, `queue.md`, `decisions.md`, `adr.md` (legacy folders), `release.md` and `metrics.md`.
