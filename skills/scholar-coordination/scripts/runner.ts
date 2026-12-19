@@ -1,0 +1,510 @@
+#!/usr/bin/env node
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { load_json, state_dir, type Row } from "./common.ts";
+import { sample, percent } from "./usage.ts";
+import { parseCommand } from "./args.ts";
+import { quote } from "./utils.ts";
+
+const ACTIVE = ["queued_cont", "queued", "running"];
+const LIMIT =
+  /usage limit|rate[ _-]limit|model_not_found|not supported when using Codex/i;
+export const RESUME =
+  "Continue the same task in the same worktree. Check git status first. Finish the remaining steps and report results. If interrupted, commit safe progress and end with CONTINUE NEEDED: <what remains>.";
+export function save(path: string, data: unknown) {
+  const tmp = path.replace(/\.json$/, ".tmp");
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.renameSync(tmp, path);
+}
+// Publish an already populated owner file atomically. Empty lock files may
+// remain in state directories initialized by earlier releases.
+async function locked<T>(
+  root: string,
+  name: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  const path = join(root, name),
+    owner = process.pid + "-" + randomUUID(),
+    tmp = path + "." + owner;
+  fs.writeFileSync(tmp, owner, { flag: "wx" });
+  try {
+    try {
+      fs.linkSync(tmp, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const old = fs.readFileSync(path, "utf8");
+      if (old) {
+        const pid = Number(old.split("-")[0]);
+        if (!Number.isSafeInteger(pid) || pid <= 0)
+          throw Error("invalid lock owner");
+        try {
+          process.kill(pid, 0);
+          throw Error(name + " is already held");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+        }
+      }
+      // Serialize stale owner removal so competing restarts cannot unlink a new lock.
+      const reclaim = path + ".reclaim";
+      fs.mkdirSync(reclaim);
+      try {
+        if (fs.readFileSync(path, "utf8") !== old)
+          throw Error(name + " has changed");
+        fs.unlinkSync(path);
+        fs.linkSync(tmp, path);
+      } finally {
+        fs.rmdirSync(reclaim);
+      }
+    }
+    try {
+      return await action();
+    } finally {
+      if (fs.readFileSync(path, "utf8") === owner) fs.unlinkSync(path);
+    }
+  } finally {
+    fs.unlinkSync(tmp);
+  }
+}
+type Post = (
+  url: string,
+  body: Row,
+  key?: string,
+  headers?: Record<string, string>,
+) => Promise<[Record<string, string>, string]>;
+const post: Post = async (url, body, key, headers) => {
+  const h: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...headers,
+  };
+  if (key) {
+    if (!process.env[key]) throw Error("missing key");
+    h.Authorization = "Bearer " + process.env[key];
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: h,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!res.ok) throw Error("HTTP " + res.status);
+  return [Object.fromEntries(res.headers.entries()), await res.text()];
+};
+type Receipt = [string, string | null];
+interface Transport {
+  send(lane: Row, job: Row, prompt: string): Receipt | Promise<Receipt>;
+  poll(job: Row): Row | Promise<Row>;
+}
+export class ScholarCal implements Transport {
+  cfg: Row;
+  post: Post;
+  sid?: string;
+  ready = false;
+  constructor(config: Row, request = post) {
+    this.cfg = config;
+    this.post = request;
+  }
+  async rpc(method: string, params?: Row, notify = false) {
+    const body: Row = { jsonrpc: "2.0", method, params };
+    if (!notify) body.id = randomUUID();
+    const headers: Record<string, string> = {
+      Accept: "application/json, text/event-stream",
+    };
+    if (this.sid) headers["Mcp-Session-Id"] = this.sid;
+    const [meta, raw] = await this.post(
+      this.cfg.mcp_url,
+      body,
+      this.cfg.mcp_key_env,
+      headers,
+    );
+    this.sid = meta["mcp-session-id"] ?? meta["Mcp-Session-Id"] ?? this.sid;
+    if (notify) return;
+    if (/^(event:|data:|:)/.test(raw.trimStart())) {
+      for (const line of raw.split(/\r?\n/))
+        if (line.startsWith("data:") && line.slice(5).trim()) {
+          const message = JSON.parse(line.slice(5));
+          if (message.id === body.id && message.result) return message.result;
+        }
+      throw Error("missing MCP response");
+    }
+    const msg = JSON.parse(raw);
+    if (!msg.result) throw Error("missing MCP response");
+    return msg.result;
+  }
+  async call(name: string, args: Row): Promise<Row> {
+    try {
+      if (!this.ready) {
+        await this.rpc("initialize", {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "scholar-coordination", version: "1" },
+        });
+        await this.rpc("notifications/initialized", undefined, true);
+        this.ready = true;
+      }
+      const result = await this.rpc("tools/call", { name, arguments: args });
+      if (result.isError) throw Error("device tool error");
+      const data =
+        result.structuredContent ??
+        JSON.parse(result.content.map((c: Row) => c.text || "").join(""));
+      return data.message ?? data;
+    } catch (e) {
+      this.ready = false;
+      this.sid = undefined;
+      throw e;
+    }
+  }
+  async send(lane: Row, job: Row, prompt: string): Promise<Receipt> {
+    if (!lane.device_id || !lane.runtime)
+      throw Error("configure device and runtime");
+    if ([...prompt].length > 8000)
+      throw Error("device prompt exceeds 8000 characters");
+    const msg = await this.call("send_device_message", {
+      to: lane.device_id,
+      runtime: lane.runtime,
+      message: prompt,
+      message_id: job.dispatch_id,
+      ...(job.thread ? { thread_id: job.thread } : {}),
+    });
+    if (!msg.id || !msg.thread_id) throw Error("missing device receipt");
+    return [msg.id, msg.thread_id];
+  }
+  poll(job: Row) {
+    return this.call("get_device_message", { id: job.mid });
+  }
+  async event(job: Row) {
+    const start = Math.floor(Date.now() / 60000) * 60000;
+    const stamp = (ms: number) =>
+      new Date(ms).toISOString().replace(".000Z", "Z");
+    await this.post(
+      this.cfg.events_url,
+      {
+        title: [...(job.lane + ": " + job.title)].slice(0, 120).join(""),
+        calendar_id: this.cfg.calendar_id,
+        timezone: this.cfg.timezone,
+        start_time: stamp(start),
+        end_time: stamp(start + this.cfg.minutes * 60000),
+        idempotency_key: job.dispatch_id,
+      },
+      this.cfg.api_key_env,
+    );
+  }
+}
+function argv(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    !value.every((a) => typeof a === "string")
+  )
+    throw Error("expected a command argument list");
+  return value;
+}
+function launch(root: string, mid: string, host: string, command: string) {
+  const fd = fs.openSync(join(root, mid + ".log"), "w");
+  try {
+    const child = spawn(
+      process.execPath,
+      [import.meta.filename, "_ssh", root, mid, host, command],
+      { stdio: ["ignore", fd, fd], detached: true },
+    );
+    child.unref();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+export class SSH implements Transport {
+  root: string;
+  launch: typeof launch;
+  constructor(root: string, start = launch) {
+    this.root = root;
+    this.launch = start;
+  }
+  send(lane: Row, job: Row, prompt: string): Receipt {
+    if (job.status === "queued_cont")
+      prompt +=
+        "\nOriginal brief:\n" +
+        job.prompt +
+        "\nPrevious result:\n" +
+        job.replies.at(-1).reply;
+    if (!lane.host) throw Error("configure SSH host");
+    let command = [...argv(lane.command), prompt].map(quote).join(" ");
+    if (lane.cwd) command = "cd " + quote(lane.cwd) + " && " + command;
+    this.launch(this.root, job.dispatch_id, lane.host, command);
+    return [job.dispatch_id, null];
+  }
+  poll(job: Row) {
+    const receipt = load_json(join(this.root, job.mid + ".json"));
+    if (!receipt) return { status: "running" };
+    return {
+      ...receipt,
+      reply: fs.readFileSync(join(this.root, job.mid + ".log"), "utf8"),
+    };
+  }
+}
+function ssh(host: string, command: string, fd: number) {
+  const p = spawnSync(
+    "ssh",
+    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, command],
+    { stdio: ["ignore", "inherit", fd] },
+  );
+  if (p.error) throw p.error;
+  return p.status ?? 255;
+}
+export function supervise(
+  root: string,
+  mid: string,
+  host: string,
+  command: string,
+  run = ssh,
+) {
+  const path = join(root, mid + ".stderr");
+  let code = 255;
+  try {
+    const fd = fs.openSync(path, "w");
+    try {
+      code = run(host, command, fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (code) fs.writeSync(1, fs.readFileSync(path, "utf8") + "\n");
+  } catch (e) {
+    fs.writeSync(1, String(e) + "\n");
+  }
+  save(join(root, mid + ".json"), {
+    status: code ? "failed" : "answered",
+    code,
+  });
+}
+export interface State {
+  jobs: Row[];
+  limits?: Record<string, Row>;
+}
+export function enqueue(state: State, rows: Row[], lanes: Row) {
+  if (!Array.isArray(rows)) throw Error("expected a jobs array");
+  const identity = (j: Row) => JSON.stringify([j.repo, j.key]);
+  const seen = new Set(
+    state.jobs
+      .filter((j) => ACTIVE.includes(j.status) || j.status === "dispatching")
+      .map(identity),
+  );
+  const fields = ["key", "repo", "branch", "lane", "title", "prompt"];
+  for (const row of rows) {
+    if (!row || !fields.every((k) => typeof row[k] === "string" && row[k]))
+      throw Error("invalid job");
+    if (!Object.hasOwn(lanes, row.lane)) throw Error("unknown queue lane");
+    if ("provider" in row && row.provider !== lanes[row.lane].provider)
+      throw Error("job provider differs from lane");
+    if (!seen.has(identity(row))) {
+      state.jobs.push({
+        ...Object.fromEntries(fields.map((k) => [k, row[k]])),
+        status: "queued",
+        conts: 0,
+      });
+      seen.add(identity(row));
+    }
+  }
+}
+function logError(job: Row, action: string, e: unknown) {
+  job.error = action + ": " + (e instanceof Error ? e.name : "Error");
+  console.error(job.key, job.error);
+}
+const now = () => Date.now() / 1000;
+export class Runner {
+  root: string;
+  path: string;
+  config: Row;
+  lanes: Record<string, Row>;
+  max_continues: number;
+  transports: Record<string, Transport>;
+  calendar?: (job: Row) => Promise<void> | void;
+  sample = sample;
+  sleep = async (seconds: number) => {
+    await sleep(seconds * 1000);
+  };
+  hook = (args: string[]) => {
+    execFileSync(args[0], args.slice(1), { timeout: 300000, stdio: "inherit" });
+  };
+  constructor(root: string, config: Row, lanes: Record<string, Row>) {
+    this.root = root;
+    this.path = join(root, "queue_state.json");
+    this.config = config;
+    this.lanes = lanes;
+    const options = config.runner;
+    this.max_continues = options.max_continues;
+    if (!Number.isInteger(this.max_continues) || this.max_continues < 0)
+      throw Error("invalid max_continues");
+    const scholar = new ScholarCal(options.scholarcal ?? {});
+    this.transports = { scholarcal: scholar, ssh: new SSH(root) };
+    if (options.calendar === "scholarcal")
+      this.calendar = (job) => scholar.event(job);
+    else if (options.calendar != null && options.calendar !== "none")
+      throw Error("invalid calendar");
+  }
+  async tick(state: State) {
+    for (const job of state.jobs) {
+      if (job.status === "dispatching")
+        Object.assign(job, {
+          status: "blocked",
+          error: "verify interrupted dispatch",
+        });
+      if (job.status !== "running") continue;
+      let status: string, reply: string;
+      try {
+        const msg = await this.transports[job.transport].poll(job);
+        status = msg.status;
+        if (!["answered", "expired", "failed"].includes(status)) continue;
+        reply = msg.reply || "";
+        if (typeof reply !== "string") throw TypeError("invalid reply");
+      } catch (e) {
+        logError(job, "poll", e);
+        continue;
+      }
+      if (job.error?.startsWith("poll:")) delete job.error;
+      (job.replies ??= []).push({ status, reply, at: now() });
+      if (LIMIT.test(reply)) job.status = "blocked";
+      else if (reply.includes("CONTINUE NEEDED") || status !== "answered")
+        job.status = job.conts < this.max_continues ? "queued_cont" : "failed";
+      else job.status = "done";
+      if (job.status !== "queued_cont") job.finished = now();
+      save(this.path, state);
+      const hook = this.lanes[job.lane].post_push;
+      if (
+        hook?.length &&
+        job.status === "done" &&
+        reply.includes("PUSHED-TO-RELAY")
+      ) {
+        try {
+          this.hook([...argv(hook), job.repo, job.branch]);
+          job.relay = { ok: true };
+        } catch (e) {
+          job.relay = { ok: false };
+          logError(job, "post_push", e);
+        }
+        save(this.path, state);
+      }
+    }
+  }
+  stopped() {
+    return fs.existsSync(join(this.root, "STOP"));
+  }
+  async dispatch(state: State) {
+    for (const [label, lane] of Object.entries(this.lanes)) {
+      const pending = (status: string) =>
+        state.jobs.find((j) => j.lane === label && j.status === status);
+      const job = pending("queued_cont") ?? pending("queued");
+      if (!job || this.stopped()) continue;
+      const maximum = lane.max_in_flight;
+      if (!Number.isInteger(maximum) || maximum < 1)
+        throw Error("invalid max_in_flight");
+      if (
+        state.jobs.filter((j) => j.lane === label && j.status === "running")
+          .length >= maximum
+      )
+        continue;
+      const transport = this.transports[lane.transport],
+        cap = percent(lane.usage_cap);
+      if (!transport) throw Error("unknown transport");
+      let used = 100;
+      try {
+        used = percent(this.sample(this.config, label, lane.provider));
+      } catch {
+        /* fail closed */
+      }
+      (state.limits ??= {})[label] = { usedPercent: used, at: now() };
+      if (used >= cap || this.stopped()) continue;
+      const previous = job.status,
+        continuing = previous === "queued_cont";
+      let prompt = continuing ? RESUME : job.prompt;
+      if (!continuing || lane.transport === "ssh")
+        prompt =
+          "Repository: " + job.repo + "\nBranch: " + job.branch + "\n" + prompt;
+      Object.assign(job, {
+        dispatch_id: randomUUID(),
+        transport: lane.transport,
+        status: "dispatching",
+      });
+      save(this.path, state);
+      job.status = previous;
+      let receipt: Receipt;
+      try {
+        receipt = await transport.send(lane, job, prompt);
+      } catch (e) {
+        job.status = "blocked";
+        logError(job, "dispatch", e);
+        save(this.path, state);
+        continue;
+      }
+      Object.assign(job, {
+        mid: receipt[0],
+        thread: receipt[1],
+        status: "running",
+        started: now(),
+        conts: job.conts + Number(continuing),
+      });
+      save(this.path, state);
+      try {
+        await this.calendar?.(job);
+      } catch (e) {
+        logError(job, "calendar", e);
+      }
+      save(this.path, state);
+    }
+  }
+  async run() {
+    await locked(this.root, "loop.lock", async () => {
+      while (!this.stopped()) {
+        const active = await locked(this.root, "runner.lock", async () => {
+          const state: State = load_json(this.path, { jobs: [] });
+          for (const j of state.jobs)
+            if (ACTIVE.includes(j.status) && !Object.hasOwn(this.lanes, j.lane))
+              throw Error("unknown queue lane");
+          await this.tick(state);
+          await this.dispatch(state);
+          save(this.path, state);
+          return state.jobs.some((j) => ACTIVE.includes(j.status));
+        });
+        if (!active) return;
+        await this.sleep(60);
+      }
+    });
+  }
+}
+export async function main(args = process.argv.slice(2), directory?: string) {
+  const commands = { enqueue: "--from-jobs!", run: "" };
+  const a = parseCommand(
+    commands,
+    args.length === 0 ||
+      (args.length === 2 && args[0] === "--repo") ||
+      (args.length === 1 && args[0].startsWith("--repo="))
+      ? [...args, "run"]
+      : args,
+  );
+  const root = directory ?? state_dir(a.repo),
+    lanes = load_json(join(root, "routing.json"), {}).lanes;
+  if (!lanes) throw Error("no routing lanes");
+  if (a.cmd === "enqueue")
+    await locked(root, "runner.lock", async () => {
+      const path = join(root, "queue_state.json"),
+        state = load_json(path, { jobs: [] });
+      enqueue(state, JSON.parse(fs.readFileSync(a.from_jobs, "utf8")), lanes);
+      save(path, state);
+    });
+  else
+    await new Runner(root, load_json(join(root, "config.json")), lanes).run();
+}
+if (import.meta.main) {
+  if (process.argv[2] === "_ssh")
+    supervise(
+      process.argv[3],
+      process.argv[4],
+      process.argv[5],
+      process.argv[6],
+    );
+  else
+    await main().catch((e) => {
+      console.error("error: " + e.message);
+      process.exitCode = 1;
+    });
+}

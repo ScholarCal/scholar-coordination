@@ -1,0 +1,238 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { temporary } from "./fixture.ts";
+import {
+  load_json,
+  type Row,
+} from "../skills/scholar-coordination/scripts/common.ts";
+import {
+  Runner,
+  SSH,
+  ScholarCal,
+  RESUME,
+  save,
+  enqueue,
+  main,
+  supervise,
+  type State,
+} from "../skills/scholar-coordination/scripts/runner.ts";
+function fixture(t: test.TestContext) {
+  const tmp = temporary(),
+    root = tmp.name;
+  t.after(tmp.cleanup);
+  const lane: Row = {
+      provider: "codex",
+      max_in_flight: 1,
+      usage_cap: 60,
+      transport: "ssh",
+    },
+    lanes = { a: lane };
+  const loop = new Runner(root, { runner: { max_continues: 1 } }, lanes);
+  const prompts: string[] = [],
+    events: Row[] = [];
+  let message: Row = { status: "answered" };
+  loop.transports.ssh = {
+    send: (_l, _j, p) => {
+      prompts.push(p);
+      return ["receipt", "thread"];
+    },
+    poll: () => message,
+  };
+  loop.calendar = (j) => {
+    events.push(j);
+  };
+  loop.sample = () => 10;
+  const row = {
+    key: "#1",
+    lane: "a",
+    title: "issue",
+    repo: "project",
+    branch: "work/1",
+    provider: "codex",
+    prompt: "brief",
+  };
+  const state: State = { jobs: [] };
+  enqueue(state, [row], lanes);
+  async function answer(reply = "", status = "answered") {
+    message = { reply, status };
+    await loop.tick(state);
+  }
+  return {
+    root,
+    lane,
+    lanes,
+    loop,
+    prompts,
+    events,
+    row,
+    state,
+    job: state.jobs[0],
+    answer,
+    dispatch: () => loop.dispatch(state),
+  };
+}
+test("fail closed and max flight", async (t) => {
+  const { state, lanes, lane, loop, row, dispatch, prompts } = fixture(t);
+  enqueue(state, [row, { ...row, key: "#2" }], lanes);
+  assert.equal(state.jobs.length, 2);
+  const samples = [NaN, Error(), 100, 60, 59, 15];
+  loop.sample = () => {
+    const x = samples.shift()!;
+    if (x instanceof Error) throw x;
+    return x;
+  };
+  for (let i = 0; i < 4; i++) {
+    await dispatch();
+    assert.equal(prompts.length, 0);
+  }
+  await dispatch();
+  await dispatch();
+  assert.equal(prompts.length, 1);
+  lane.max_in_flight = 2;
+  await dispatch();
+  assert.equal(prompts.length, 2);
+  assert.equal(samples.length, 0);
+});
+test("continue first and bound", async (t) => {
+  const { loop, job, dispatch, answer, prompts, events } = fixture(t);
+  await dispatch();
+  await answer("CONTINUE NEEDED: finish");
+  loop.sample = () => 100;
+  await dispatch();
+  assert.equal(job.status, "queued_cont");
+  assert.equal(job.conts, 0);
+  loop.sample = () => 20;
+  await dispatch();
+  assert.equal(job.conts, 1);
+  assert.equal(events.length, 2);
+  assert.ok(prompts.at(-1)!.includes(RESUME));
+  await answer("CONTINUE NEEDED");
+  assert.equal(job.status, "failed");
+});
+test("limit takes priority", async (t) => {
+  const { dispatch, answer, job } = fixture(t);
+  await dispatch();
+  await answer("Rate limit CONTINUE NEEDED", "failed");
+  assert.equal(job.status, "blocked");
+});
+test("expired and hook", async (t) => {
+  const { loop, lane, dispatch, answer, job } = fixture(t);
+  lane.post_push = ["forward"];
+  await dispatch();
+  await answer("", "expired");
+  await dispatch();
+  const calls: string[][] = [];
+  loop.hook = (args) => {
+    calls.push(args);
+  };
+  await answer("PUSHED-TO-RELAY");
+  await answer();
+  assert.deepEqual(calls, [["forward", "project", "work/1"]]);
+  assert.equal(job.status, "done");
+});
+test("stop restart and exit", async (t) => {
+  const { loop, state, root, prompts } = fixture(t);
+  save(loop.path, state);
+  const stop = join(root, "STOP");
+  writeFileSync(stop, "");
+  await loop.run();
+  assert.equal(prompts.length, 0);
+  unlinkSync(stop);
+  const sleeps: number[] = [];
+  loop.sleep = async (n) => {
+    sleeps.push(n);
+  };
+  await loop.run();
+  assert.deepEqual(sleeps, [60]);
+  assert.equal(load_json(loop.path).jobs[0].status, "done");
+});
+test("interrupted send", async (t) => {
+  const { job, loop, state } = fixture(t);
+  job.status = "dispatching";
+  await loop.tick(state);
+  assert.equal(job.status, "blocked");
+});
+test("cli enqueue", async (t) => {
+  const { root, loop, lanes, row, state } = fixture(t);
+  save(join(root, "routing.json"), { lanes });
+  const path = join(root, "jobs.json");
+  save(path, [{ ...row, status: "running", mid: "ignore" }]);
+  await main(["enqueue", "--from-jobs", path], root);
+  assert.deepEqual(load_json(loop.path), state);
+});
+test("ssh quoting and durable reply", (t) => {
+  const { root, job } = fixture(t);
+  let command = "";
+  const ssh = new SSH(root, (_r, _id, _host, cmd) => {
+    command = cmd;
+  });
+  const prompt = "a 'quoted' $(false)\nsecond line";
+  job.dispatch_id = "attempt";
+  [job.mid] = ssh.send(
+    { command: ["codex", "exec"], host: "alias" },
+    job,
+    prompt,
+  );
+  assert.equal(
+    execFileSync("sh", ["-c", "set -- " + command + '; printf "%s\\n" "$@"'], {
+      encoding: "utf8",
+    }),
+    "codex\nexec\n" + prompt + "\n",
+  );
+  assert.equal(ssh.poll(job).status, "running");
+  writeFileSync(join(root, "attempt.log"), "finished");
+  supervise(root, job.mid, "alias", command, () => 0);
+  assert.equal(new SSH(root).poll(job).reply, "finished");
+});
+test("device session thread and calendar", async (t) => {
+  const { job } = fixture(t);
+  const calls: Row[] = [];
+  const client = new ScholarCal(
+    {
+      mcp_url: "mcp",
+      events_url: "events",
+      api_key_env: "KEY",
+      timezone: "UTC",
+      calendar_id: "",
+      minutes: 30,
+    },
+    async (
+      url,
+      body,
+      key,
+      headers,
+    ): Promise<[Record<string, string>, string]> => {
+      calls.push({ url, body, key, headers });
+      if (url === "events" || !body.id) return [{}, ""];
+      const result =
+        body.method !== "tools/call"
+          ? {}
+          : body.params.name === "send_device_message"
+            ? {
+                structuredContent: {
+                  message: { id: "receipt", thread_id: "thread" },
+                },
+              }
+            : { content: [{ text: '{"status":"answered"}' }] };
+      return [
+        { "Mcp-Session-Id": "session" },
+        "data: " + JSON.stringify({ id: body.id, result }),
+      ];
+    },
+  );
+  Object.assign(job, { dispatch_id: "attempt", thread: "thread" });
+  [job.mid] = await client.send(
+    { device_id: "device", runtime: "codex" },
+    job,
+    "resume",
+  );
+  assert.equal((await client.poll(job)).status, "answered");
+  await client.event(job);
+  assert.equal(calls[2].body.params.arguments.thread_id, "thread");
+  assert.equal(calls[3].headers["Mcp-Session-Id"], "session");
+  assert.equal(calls[4].body.idempotency_key, "attempt");
+  assert.equal(calls[4].key, "KEY");
+});

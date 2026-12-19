@@ -178,3 +178,28 @@ test("retry excludes the previous failed lane", () => {
     "codex-1",
   );
 });
+test("sprint counts attempts", (t) => {
+  const { cli, home } = fixture(t);
+  cli("init", home);
+  const root = cli("state_dir", home).trim();
+  writeFileSync(
+    join(root, "ledger.jsonl"),
+    Array.from(
+      { length: 5 },
+      (_, i) =>
+        JSON.stringify({
+          kind: "ticket",
+          date: "2026-12-18",
+          type: "M:docs:ui",
+          lane: "gemini-a",
+          first_pass: true,
+          attempt: Number(i > 2),
+        }) + "\n",
+    ).join(""),
+  );
+  cli("sprint", "--repo", home, "--today", "2026-12-18", "--apply");
+  assert.equal(
+    load_json(join(root, "routing.json")).overrides["M:docs:ui"],
+    "codex-1",
+  );
+});

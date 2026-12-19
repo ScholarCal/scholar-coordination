@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import * as fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import type { Row } from "./common.ts";
@@ -13,6 +14,8 @@ export function hasValue(v: any): boolean {
 export const firstValue = (...values: any[]) =>
   values.find(hasValue) ?? values.at(-1);
 export function contains(v: any, k: any): boolean {
+  if (Array.isArray(v) && k && typeof k === "object")
+    return v.some((x) => isDeepStrictEqual(x, k));
   if (v instanceof Map || v instanceof Set) return v.has(k);
   if (Array.isArray(v) || typeof v === "string") return v.includes(k);
   return Object.hasOwn(v, k);
@@ -114,4 +117,15 @@ export function runProcess(argv: string[], opts: Row) {
   if (p.error) throw p.error;
   if (opts.check && p.status !== 0) throw Error(p.stderr || p.stdout);
   return p;
+}
+export function quote(s: string) {
+  return /^[a-zA-Z0-9_@%+=:,./-]+$/.test(s)
+    ? s
+    : "'" + s.replaceAll("'", "'\"'\"'") + "'";
+}
+export function round(value: number, digits = 0) {
+  const scale = 10 ** digits,
+    x = value * scale,
+    lo = Math.floor(x);
+  return (x - lo === 0.5 ? lo + (lo % 2) : Math.round(x)) / scale;
 }
