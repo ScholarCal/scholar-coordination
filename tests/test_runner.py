@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import shlex
 import sys
@@ -64,7 +63,7 @@ class Queue(unittest.TestCase):
         self.loop.dispatch(self.state)
         self.assertEqual(self.job["conts"], 1)
         self.assertEqual(self.loop.calendar.call_count, 2)
-        self.assertEqual(self.fake.send.call_args.args[-1], runner.RESUME)
+        self.assertIn(runner.RESUME, self.fake.send.call_args.args[-1])
         self.answer("CONTINUE NEEDED")
         self.assertEqual(self.job["status"], "failed")
 

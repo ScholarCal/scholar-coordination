@@ -1,4 +1,4 @@
-# Multi-model protocol (ethanrxla fork)
+# Multi-model protocol
 
 Goal: get the work done on the cheapest account that can do it well, and spend
 Claude (Max plan) only on coordination, planning, risky reviews and the hardest
@@ -12,7 +12,7 @@ many accounts per provider as you have (Anthropic, OpenAI, Google, or any CLI
 agent that can run headless), each as one entry in `routing.json` `lanes` plus one
 row in your private account table. Nothing in the scripts assumes a count.
 
-Example setup (the one this fork was built for):
+Example setup:
 
 | Label | Tool | Role |
 | --- | --- | --- |
@@ -29,13 +29,11 @@ Example: three providers, several accounts each, spread over machines joined by 
 - **Anthropic:** Claude Max, which runs Hermes, the coordinator.
 - **OpenAI:** three Codex accounts (`codex-1`, `codex-2`, `codex-3`).
 - **Google:** two Antigravity/Gemini accounts (`gemini-a`, `gemini-b`).
-- **Machines:** the PC (coordinator host, `codex-3`, one Gemini login), the Mac (`codex-1`, `codex-2`, Gemini logins), the Legion laptop (spare). Reached over Tailscale SSH by MagicDNS name.
-
 Rules:
 
 - A lane is a `(provider, account, machine)` triple. The private `codex_accounts.json`-style table maps labels to logins and machines. This repo only uses labels.
 - Usage checks run **on the lane's machine over Tailscale**. If the machine doesn't answer (Tailscale down, asleep, SSH off), the lane counts as **unavailable**, not idle. Its tickets go to another lane.
-- Each account keeps its own login home (for example a separate `HOME`/`CODEX_HOME` per account). A job states which one it uses, and the runner checks it before starting, so work never runs on the wrong account.
+- Each account keeps its own login home (for example a separate `HOME`/`CODEX_HOME` per account). A job states which one it uses, and the configured usage command must check that login before reporting available capacity.
 - Shared accounts (used by Ethan or others too) get re-checked before every job.
 
 ## Who gets a ticket (routing)
@@ -53,7 +51,7 @@ Tickets are keyed `size:kind:stack` (scholar-coordination's existing scheme).
 - **Codex:** don't start a job at ≥60% of the 5-hour or weekly window. Workers commit and stop at ~70% with `CONTINUE NEEDED: …`. Unreadable usage counts as 100%.
 - **Gemini:** don't start a job with <20% weekly quota left (`agy usage`). Unreadable counts as empty.
 - **Claude:** no routine code writing. Reviews read the diff, not the whole repo. Replies to Ethan are short.
-- Every job is put on the Hermes calendar in ScholarCal when it starts.
+- When enabled, the runner requests a ScholarCal event for each dispatch.
 
 ## Escalation ladder
 
@@ -85,29 +83,9 @@ Only the coordinator (Claude/Hermes) merges, after CI is green; risky stacks als
 
 ## How the pieces fit
 
-```
-scholar-coordination (this fork)  →  tickets, routing, ledger, decision records
-        │  work_queue.py --json  +  route.py
-        ▼
-lc_dispatch (adapter)         →  turns "ticket → lane" into jobs
-        ▼
-orchestrate.py (private ops)  →  usage checks, start/continue jobs, calendar entries
-        ▼
-ScholarCal device bridge      →  delivers jobs to PC/Mac runners (codex today; gemini to add)
-```
+1. `work_queue.py --emit-jobs jobs.json` exports ready tickets with their routed lanes and briefs.
+2. `runner.py enqueue --from-jobs jobs.json` adds them to the project queue.
+3. `runner.py run` checks usage before dispatching each job through SSH or a ScholarCal device agent.
+4. A lane can forward a completed branch through a configured hook. The coordinator retains merge authority.
 
-## Changes to make in this fork
-
-| # | Change | Lane |
-| --- | --- | --- |
-| T1 | `routing.json` v2: lanes with `provider`/`account`/`model`; `route.py` prints the lane; stack floors per provider; tests | Codex |
-| T2 | Usage adapters: Codex (`codex_limits.py` JSON), Gemini (`agy usage`), Claude; ledger records quota % used per job, keeps $ only for Claude | Codex |
-| T3 | Worker contract as `templates/AGENTS.md` and `templates/GEMINI.md`; `init.sh` copies them into lane worktrees | Gemini |
-| T4 | `work_queue.py --emit-jobs`: ready tickets + routing → jobs JSON (key, repo, branch, lane, prompt from the brief) | Codex |
-| T5 | Escalation: failed ticket gets `attempt:N`, re-routed one tier up; `sprint.py` uses it | Codex |
-| T6 | Docs: README + user guide for the multi-model setup | Gemini |
-
-Outside this repo (private ops, needs no fork change): `orchestrate.py` gets a
-`runtime` per job (`codex` or `gemini`) and an `agy` usage check. ScholarCal's
-device bridge only accepts `claude-code` and `codex` runtimes today; adding
-`gemini` there is a separate ScholarCal PR, to be approved by Ethan.
+See [runner configuration](../skills/scholar-coordination/references/runner.md) for the transport, usage and calendar settings.

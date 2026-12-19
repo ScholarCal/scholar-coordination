@@ -32,9 +32,9 @@ def save(path, data):
 
 
 @contextmanager
-def lock(root):
+def lock(root, name="runner.lock"):
     # Serialize enqueue and each read/modify/write cycle, including network calls.
-    with (root / "runner.lock").open("a+b") as stream:
+    with (root / name).open("a+b") as stream:
         stream.seek(0)
         if os.name == "nt":
             import msvcrt
@@ -139,7 +139,7 @@ class SSH:
 
     def send(self, lane, job, prompt):
         if job["status"] == "queued_cont":
-            prompt = job["prompt"] + "\nPrevious result:\n" + job["replies"][-1]["reply"] + "\n" + prompt
+            prompt += "\nOriginal brief:\n" + job["prompt"] + "\nPrevious result:\n" + job["replies"][-1]["reply"]
         mid = job["dispatch_id"]
         if not lane["host"]:
             raise ValueError("configure SSH host")
@@ -279,6 +279,8 @@ class Runner:
             job = pending
             continuing = job["status"] == "queued_cont"
             prompt = RESUME if continuing else job["prompt"]
+            if not continuing or lane["transport"] == "ssh":
+                prompt = f"Repository: {job['repo']}\nBranch: {job['branch']}\n{prompt}"
             job.update(dispatch_id=str(uuid.uuid4()), transport=lane["transport"])
             previous = job["status"]
             job["status"] = "dispatching"
@@ -301,6 +303,10 @@ class Runner:
             save(self.path, state)
 
     def run(self):
+        with lock(self.root, "loop.lock"):
+            self._loop()
+
+    def _loop(self):
         while not (self.root / "STOP").exists():
             with lock(self.root):
                 state = load_json(self.path, {"jobs": []})
