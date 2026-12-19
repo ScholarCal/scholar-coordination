@@ -39,3 +39,77 @@ export function integer(value: string) {
   if (!/^[+-]?\d+$/.test(value)) fail("invalid integer: " + value);
   return Number(value);
 }
+
+// Each command declares its positional arguments and options. # marks an
+// integer, ? a switch, and ! an option that must be supplied.
+export function parseCommand(
+  commands: Record<string, string>,
+  argv: string[],
+  session = false,
+) {
+  const args = [...argv],
+    result: Record<string, any> = {};
+  while (args[0]?.match(session ? /^--(repo|session)(=|$)/ : /^--repo(=|$)/)) {
+    const opt = args.shift()!,
+      key = opt.slice(2).split("=")[0];
+    result[key] = opt.includes("=")
+      ? opt.slice(opt.indexOf("=") + 1)
+      : (args.shift() ?? fail("missing " + opt));
+  }
+  const cmd = args.shift();
+  if (!cmd || !Object.hasOwn(commands, cmd)) {
+    if (cmd === "--help" || cmd === "-h") {
+      console.log(
+        "Usage: node " +
+          basename(process.argv[1]) +
+          " [--repo PATH] " +
+          (session ? "[--session SESSION] " : "") +
+          "<command>\n" +
+          Object.entries(commands)
+            .map(([k, v]) => "  " + k + " " + v.replaceAll(/[#!?]/g, ""))
+            .join("\n"),
+      );
+      process.exit();
+    }
+    fail("expected one of " + Object.keys(commands).join(", "));
+  }
+  result.cmd = cmd;
+  const spec = commands[cmd].split(" ").filter(Boolean),
+    flags: string[] = [],
+    strings: string[] = [];
+  const clean = (s: string) => s.replace(/^--/, "").replaceAll(/[#!?]/g, "");
+  for (const s of spec)
+    if (s.startsWith("--")) (s.includes("?") ? flags : strings).push(clean(s));
+  const { values, positionals } = options(
+    cmd + " " + commands[cmd].replaceAll(/[#!?]/g, ""),
+    strings,
+    flags,
+    args,
+  );
+  for (const s of spec) {
+    const key = clean(s),
+      v = s.startsWith("--") ? values[key] : positionals.shift();
+    if (v === undefined && (!s.startsWith("--") || s.endsWith("!")))
+      fail("missing " + key);
+    result[key.replaceAll("-", "_")] =
+      v === undefined
+        ? s.endsWith("?")
+          ? false
+          : undefined
+        : s.includes("#")
+          ? integer(v)
+          : v;
+  }
+  if (positionals.length) fail("unexpected argument: " + positionals[0]);
+  return result;
+}
+export function runCli(main: () => unknown) {
+  try {
+    main();
+  } catch (error) {
+    console.error(
+      "error: " + (error instanceof Error ? error.message : String(error)),
+    );
+    process.exitCode = 1;
+  }
+}

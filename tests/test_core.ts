@@ -167,3 +167,14 @@ test("record", (t) => {
     ["gemini", 10, 100],
   );
 });
+import { route_node } from "../skills/scholar-coordination/scripts/work_queue.ts";
+test("retry excludes the previous failed lane", () => {
+  assert.equal(
+    route_node(
+      { size: "S" },
+      { labels: ["kind:docs", "attempt:2", "failed-lane:codex-2"] },
+      load_json(template("routing.json")),
+    ).lane,
+    "codex-1",
+  );
+});
