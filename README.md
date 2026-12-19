@@ -34,8 +34,8 @@ bash skills/scholar-coordination/scripts/init.sh /path/to/project
 bash skills/scholar-coordination/scripts/init.sh --lane /path/to/worktree
 # 3. list your lanes and usage commands in routing.json / config.json, then:
 python3 skills/scholar-coordination/scripts/work_queue.py --repo /path/to/project --emit-jobs jobs.json
-python3 skills/scholar-coordination/scripts/runner.py enqueue --from-jobs jobs.json
-python3 skills/scholar-coordination/scripts/runner.py run      # create a STOP file to stop
+python3 skills/scholar-coordination/scripts/runner.py --repo /path/to/project enqueue --from-jobs jobs.json
+python3 skills/scholar-coordination/scripts/runner.py --repo /path/to/project run   # stops when the queue is empty or a STOP file exists
 ```
 
 ## Everything else it does
@@ -163,7 +163,7 @@ All scripts are in `skills/scholar-coordination/scripts/` and use only the Pytho
 | `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
 | `init.sh [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
 | `route.py <size:kind:stack> [--issue N] [--json]` | Print the lane, provider and model for a ticket. `--role helper` prints a role's lane. |
-| `runner.py <enqueue\|run\|status>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
+| `runner.py [--repo PATH] <enqueue --from-jobs FILE\|run>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
 | `sprint.py [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
 | `usage.py <transcript.jsonl>` | Token and API-equivalent cost of a Claude transcript, plus per-provider quota readers (Codex, Gemini) used by routing and the runner. |
 
