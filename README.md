@@ -79,6 +79,18 @@ The setup creates per-project state in `~/.claude/projects/<repo-slug>/metrics/`
 
 In the repo itself, it adds `docs/roadmap.md` and `docs/decisions/`.
 
+## Multi-model lanes
+
+Claude stays on coordination (planning, briefs, decision records, risky reviews, and merges), while Codex and Gemini sessions can run as parallel worker lanes. See [docs/PROTOCOL.md](docs/PROTOCOL.md) for the routing rules, usage limits, escalation ladder, and worker contract.
+
+To set up a Codex or Gemini worker lane, copy `AGENTS.md` and `GEMINI.md` into its worktree:
+
+```
+bash skills/lane-coordinator/scripts/init.sh --lane ../<project>-03
+```
+
+Open the lane worktree in Codex or Gemini — it reads `AGENTS.md` or `GEMINI.md` automatically — and ask it to "pick up the next ticket". It follows the same worker contract (`claim` → `testing` → draft PR → `merging` → report `#N ready (head <sha>)` → `cleanup` after merge), never merges or force-pushes, and stops with `CONTINUE NEEDED: <what remains>` if it runs low on usage or time.
+
 ## Scripts
 
 All scripts are in `skills/lane-coordinator/scripts/` and use only the Python 3 standard library.
@@ -91,7 +103,7 @@ All scripts are in `skills/lane-coordinator/scripts/` and use only the Python 3 
 | `adr.py …` | Legacy `docs/adr/NNNN-slug.md` folders. See [references/adr.md](skills/lane-coordinator/references/adr.md). |
 | `release.py <plan\|promote\|staging --pr N\|prod\|status>` | Feature releases: promotion PR, rc tag for staging, final tag for production. See [references/release.md](skills/lane-coordinator/references/release.md). |
 | `work_queue.py [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/lane-coordinator/references/queue.md). |
-| `init.sh [repo]` | Set up state for a repo. Never overwrites. |
+| `init.sh [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
 | `route.py <size:kind:stack> [--issue N]` | Print the model for a ticket. `--role helper` prints a role's model. |
 | `sprint.py [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
 | `usage.py <transcript.jsonl>` | Token and API-equivalent cost of an agent transcript. |
