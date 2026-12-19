@@ -15,6 +15,22 @@ map lives in the private ops folder (`codex_accounts.json`).
 | `codex-3` | Codex CLI (PC) | Builder; keeps a reserve for Ethan's own use |
 | `gemini-a`, `gemini-b` | Antigravity `agy` | Research, docs, tests, spikes, first-pass review of big diffs |
 
+## Providers, accounts and machines
+
+Three providers, several accounts each, spread over machines joined by **Tailscale**:
+
+- **Anthropic:** Claude Max, which runs Hermes, the coordinator.
+- **OpenAI:** three Codex accounts (`codex-1`, `codex-2`, `codex-3`).
+- **Google:** two Antigravity/Gemini accounts (`gemini-a`, `gemini-b`).
+- **Machines:** the PC (coordinator host, `codex-3`, one Gemini login), the Mac (`codex-1`, `codex-2`, Gemini logins), the Legion laptop (spare). Reached over Tailscale SSH by MagicDNS name.
+
+Rules:
+
+- A lane is a `(provider, account, machine)` triple. The private `codex_accounts.json`-style table maps labels to logins and machines. This repo only uses labels.
+- Usage checks run **on the lane's machine over Tailscale**. If the machine doesn't answer (Tailscale down, asleep, SSH off), the lane counts as **unavailable**, not idle. Its tickets go to another lane.
+- Each account keeps its own login home (for example a separate `HOME`/`CODEX_HOME` per account). A job states which one it uses, and the runner checks it before starting, so work never runs on the wrong account.
+- Shared accounts (used by Ethan or others too) get re-checked before every job.
+
 ## Who gets a ticket (routing)
 
 Tickets are keyed `size:kind:stack` (lane-coordinator's existing scheme).
