@@ -145,3 +145,22 @@ export function jsonLine(value: unknown) {
       (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
     );
 }
+
+export function validateRouting(lanes: Record<string, Row>) {
+  for (const [name, lane] of Object.entries(lanes)) {
+    if (lane.transport !== "ssh") continue;
+    const flags = ["-p", "--prompt", "exec"],
+      cmd = lane.command;
+    if (
+      !Array.isArray(cmd) ||
+      cmd.length < 2 ||
+      !cmd.every((x) => typeof x === "string" && x.length) ||
+      !flags.includes(cmd.at(-1)) ||
+      cmd.slice(1, -1).some((x) => flags.includes(x))
+    )
+      throw Error(
+        name +
+          ": put all options before the final -p, --prompt or exec in routing.json",
+      );
+  }
+}

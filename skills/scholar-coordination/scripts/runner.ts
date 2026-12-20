@@ -7,7 +7,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { load_json, state_dir, type Row } from "./common.ts";
 import { sample, percent } from "./usage.ts";
 import { parseCommand } from "./args.ts";
-import { quote } from "./utils.ts";
+import { workerTokens } from "./token_logs.ts";
+import { jsonLine, load_ledger, validateRouting } from "./common.ts";
+import { quote, fileHandle } from "./utils.ts";
 
 const ACTIVE = ["queued_cont", "queued", "running"];
 const LIMIT =
@@ -260,6 +262,7 @@ export function supervise(
   run = ssh,
 ) {
   const path = join(root, mid + ".stderr");
+  const start = Date.now();
   let code = 255;
   try {
     const fd = fs.openSync(path, "w");
@@ -275,10 +278,12 @@ export function supervise(
   save(join(root, mid + ".json"), {
     status: code ? "failed" : "answered",
     code,
+    elapsed_s: (Date.now() - start) / 1000,
   });
 }
 export interface State {
   jobs: Row[];
+  broken?: Record<string, Row>;
   limits?: Record<string, Row>;
 }
 export function enqueue(state: State, rows: Row[], lanes: Row) {
@@ -311,6 +316,30 @@ function logError(job: Row, action: string, e: unknown) {
   console.error(job.key, job.error);
 }
 const now = () => Date.now() / 1000;
+function validateWorkers(lanes: Record<string, Row>) {
+  validateRouting(lanes);
+  for (const [name, lane] of Object.entries(lanes)) {
+    if (
+      !lane.provider ||
+      !Number.isInteger(lane.max_in_flight) ||
+      lane.max_in_flight < 1
+    )
+      throw Error(name + ": invalid provider or max_in_flight");
+    if (
+      typeof lane.usage_cap !== "number" ||
+      !(lane.usage_cap >= 0 && lane.usage_cap <= 100)
+    )
+      throw Error(name + ": invalid usage_cap");
+    if (lane.transport === "ssh") {
+      if (!lane.host) throw Error(name + ": configure SSH host");
+    } else if (
+      lane.transport !== "scholarcal" ||
+      !lane.runtime ||
+      !lane.device_id
+    )
+      throw Error(name + ": configure transport, runtime and device");
+  }
+}
 export class Runner {
   root: string;
   path: string;
@@ -342,17 +371,106 @@ export class Runner {
     else if (options.calendar != null && options.calendar !== "none")
       throw Error("invalid calendar");
   }
+  routingTime() {
+    return (
+      fs.statSync(join(this.root, "routing.json"), { throwIfNoEntry: false })
+        ?.mtimeMs ?? 0
+    );
+  }
+  finish(state: State, job: Row) {
+    job.finished = now();
+    this.record(job, false);
+    save(this.path, state);
+  }
+  recordedIds() {
+    return new Set(
+      load_ledger(this.root)
+        .filter((r) => r.kind === "session")
+        .map((r) => r.dispatch_id),
+    );
+  }
+  record(job: Row, backfill: boolean, ids = this.recordedIds()) {
+    const lane = this.lanes[job.lane] ?? {};
+    const id =
+      job.dispatch_id ??
+      JSON.stringify([
+        job.repo,
+        job.key,
+        job.branch,
+        job.started,
+        job.finished,
+        job.mid,
+      ]);
+    if (ids.has(id)) return;
+    ids.add(id);
+    const provider = job.provider ?? lane.provider ?? null;
+    let after = null;
+    if (!backfill)
+      try {
+        after = percent(this.sample(this.config, job.lane, provider, NaN));
+      } catch {
+        /* A missing sample cannot measure a quota delta. */
+      }
+    const prs = new Set<number>();
+    for (const { reply } of job.replies ?? [])
+      for (const m of String(reply).matchAll(
+        /https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/(\d+)\b/g,
+      ))
+        prs.add(Number(m[1]));
+    const {
+      key,
+      repo,
+      branch,
+      title,
+      started = null,
+      finished = null,
+      status,
+      conts = 0,
+    } = job;
+    const row = {
+      kind: "session",
+      dispatch_id: id,
+      key,
+      repo,
+      branch,
+      title,
+      lane: job.lane,
+      provider,
+      model: job.model ?? lane.model ?? null,
+      transport: job.transport ?? lane.transport ?? null,
+      status,
+      conts,
+      started,
+      finished,
+      date:
+        finished == null
+          ? null
+          : new Date(finished * 1000).toLocaleDateString("sv-SE"),
+      duration_s:
+        started == null || finished == null ? null : finished - started,
+      quota_before: backfill ? null : (job.quota_before ?? null),
+      quota_after: after,
+      prs: [...prs],
+      first_pass: status === "done" && conts === 0,
+      tokens: workerTokens(lane.token_logs, job),
+    };
+    fileHandle(join(this.root, "ledger.jsonl"), "a").write(
+      jsonLine(row) + "\n",
+    );
+  }
   async tick(state: State) {
     for (const job of state.jobs) {
-      if (job.status === "dispatching")
+      if (job.status === "dispatching") {
         Object.assign(job, {
           status: "blocked",
           error: "verify interrupted dispatch",
         });
+        this.finish(state, job);
+      }
       if (job.status !== "running") continue;
-      let status: string, reply: string;
+      let status: string, reply: string, msg: Row;
       try {
-        const msg = await this.transports[job.transport].poll(job);
+        msg = await this.transports[job.transport].poll(job);
         status = msg.status;
         if (!["answered", "expired", "failed"].includes(status)) continue;
         reply = msg.reply || "";
@@ -364,12 +482,23 @@ export class Runner {
       if (job.error?.startsWith("poll:")) delete job.error;
       (job.replies ??= []).push({ status, reply, at: now() });
       if (LIMIT.test(reply)) job.status = "blocked";
-      else if (reply.includes("CONTINUE NEEDED") || status !== "answered")
+      else if (
+        job.transport === "ssh" &&
+        msg.code &&
+        (msg.elapsed_s ?? now() - (job.attempt_started ?? job.started)) < 60
+      ) {
+        job.status = "blocked";
+        job.error = "ssh exit " + msg.code + ": " + reply.trim().slice(-1000);
+        (state.broken ??= {})[job.lane] = {
+          error: job.error,
+          mtime: job.routing_mtime ?? this.routingTime(),
+        };
+      } else if (reply.includes("CONTINUE NEEDED") || status !== "answered")
         job.status = job.conts < this.max_continues ? "queued_cont" : "failed";
       else job.status = "done";
-      if (job.status !== "queued_cont") job.finished = now();
-      save(this.path, state);
-      const hook = this.lanes[job.lane].post_push;
+      if (job.status !== "queued_cont") this.finish(state, job);
+      else save(this.path, state);
+      const hook = this.lanes[job.lane]?.post_push;
       if (
         hook?.length &&
         job.status === "done" &&
@@ -391,6 +520,10 @@ export class Runner {
   }
   async dispatch(state: State) {
     for (const [label, lane] of Object.entries(this.lanes)) {
+      if (state.broken?.[label]) {
+        if (state.broken[label].mtime === this.routingTime()) continue;
+        delete state.broken[label];
+      }
       const pending = (status: string) =>
         state.jobs.find((j) => j.lane === label && j.status === status);
       const job = pending("queued_cont") ?? pending("queued");
@@ -416,12 +549,32 @@ export class Runner {
       if (used >= cap || this.stopped()) continue;
       const previous = job.status,
         continuing = previous === "queued_cont";
+      const id = randomUUID();
+      if (!continuing)
+        Object.assign(job, {
+          started: now(),
+          quota_before: used,
+          quota_before_at: state.limits[label].at,
+        });
+      if (!continuing || lane.transport === "ssh")
+        (job.attempts ??= []).push(id);
       let prompt = continuing ? RESUME : job.prompt;
       if (!continuing || lane.transport === "ssh")
         prompt =
-          "Repository: " + job.repo + "\nBranch: " + job.branch + "\n" + prompt;
+          "Repository: " +
+          job.repo +
+          "\nBranch: " +
+          job.branch +
+          "\nJob-ID: " +
+          id +
+          "\n" +
+          prompt;
       Object.assign(job, {
-        dispatch_id: randomUUID(),
+        dispatch_id: id,
+        attempt_started: now(),
+        routing_mtime: this.routingTime(),
+        provider: lane.provider,
+        model: lane.model,
         transport: lane.transport,
         status: "dispatching",
       });
@@ -433,14 +586,13 @@ export class Runner {
       } catch (e) {
         job.status = "blocked";
         logError(job, "dispatch", e);
-        save(this.path, state);
+        this.finish(state, job);
         continue;
       }
       Object.assign(job, {
         mid: receipt[0],
         thread: receipt[1],
         status: "running",
-        started: now(),
         conts: job.conts + Number(continuing),
       });
       save(this.path, state);
@@ -453,9 +605,17 @@ export class Runner {
     }
   }
   async run() {
+    validateWorkers(this.lanes);
+    let stamp = this.routingTime();
     await locked(this.root, "loop.lock", async () => {
       while (!this.stopped()) {
         const active = await locked(this.root, "runner.lock", async () => {
+          if (stamp !== this.routingTime()) {
+            stamp = this.routingTime();
+            const updated = load_json(join(this.root, "routing.json")).lanes;
+            validateWorkers(updated);
+            this.lanes = updated;
+          }
           const state: State = load_json(this.path, { jobs: [] });
           for (const j of state.jobs)
             if (ACTIVE.includes(j.status) && !Object.hasOwn(this.lanes, j.lane))
@@ -472,7 +632,13 @@ export class Runner {
   }
 }
 export async function main(args = process.argv.slice(2), directory?: string) {
-  const commands = { enqueue: "--from-jobs!", run: "" };
+  const commands = {
+    enqueue: "--from-jobs!",
+    run: "",
+    check: "",
+    clear: "lane",
+    backfill: "",
+  };
   const a = parseCommand(
     commands,
     args.length === 0 ||
@@ -484,6 +650,58 @@ export async function main(args = process.argv.slice(2), directory?: string) {
   const root = directory ?? state_dir(a.repo),
     lanes = load_json(join(root, "routing.json"), {}).lanes;
   if (!lanes) throw Error("no routing lanes");
+  if (a.cmd === "backfill" || a.cmd === "clear")
+    return locked(root, "runner.lock", async () => {
+      const path = join(root, "queue_state.json"),
+        state: State = load_json(path, { jobs: [] });
+      if (a.cmd === "clear") {
+        if (!Object.hasOwn(lanes, a.lane)) throw Error("unknown lane");
+        if (state.broken) delete state.broken[a.lane];
+        save(path, state);
+      } else {
+        const runner = new Runner(
+          root,
+          { runner: { max_continues: 0 } },
+          lanes,
+        );
+        const ids = runner.recordedIds();
+        for (const job of state.jobs)
+          if (["done", "failed", "blocked"].includes(job.status))
+            runner.record(job, true, ids);
+      }
+    });
+  validateRouting(lanes);
+  if (a.cmd === "check") {
+    validateWorkers(lanes);
+    const errors: string[] = [];
+    for (const [name, lane] of Object.entries(lanes as Record<string, Row>)) {
+      try {
+        if (lane.transport === "ssh") {
+          let cmd = [...argv(lane.command).slice(0, -1), "--version"]
+            .map(quote)
+            .join(" ");
+          if (lane.cwd) cmd = "cd " + quote(lane.cwd) + " && " + cmd;
+          execFileSync(
+            "ssh",
+            [
+              "-o",
+              "BatchMode=yes",
+              "-o",
+              "ConnectTimeout=10",
+              "--",
+              lane.host,
+              cmd,
+            ],
+            { timeout: 30000, stdio: "inherit" },
+          );
+        }
+      } catch (e) {
+        errors.push(name + ": " + String(e));
+      }
+    }
+    if (errors.length) throw Error(errors.join("\n"));
+    return;
+  }
   if (a.cmd === "enqueue")
     await locked(root, "runner.lock", async () => {
       const path = join(root, "queue_state.json"),

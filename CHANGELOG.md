@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Record terminal runner jobs once, including quota samples, PRs and optional Codex token counts. Recover missing sessions with `runner backfill`.
+- Read Hermes usage from SQLite and report daily coordinator costs, worker totals and estimated offload in text or JSON.
+- Validate SSH prompt order, probe lanes with `runner check` and suspend fast failures until routing changes or `runner clear <lane>`.
+
 ## 0.1.0
 
 - Introduced the `scholar-coordination` npm CLI for routing, tracking, planning, decisions, releases and worker dispatch.

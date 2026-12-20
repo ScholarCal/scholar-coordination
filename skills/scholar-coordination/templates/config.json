@@ -1,6 +1,7 @@
 {
   "integration_branch": "integration",
   "usage_commands": {},
+  "coordinator": { "hermes_db": null },
   "runner": {
     "max_continues": 4,
     "calendar": "none",

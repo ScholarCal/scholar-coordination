@@ -378,3 +378,16 @@ test("Status at_risk_and_no_data", () => {
     group.tearDown?.();
   }
 });
+test("throughput ignores runner sessions", () => {
+  const date = "2026-12-18";
+  assert.equal(
+    rmod.throughput(
+      [
+        { kind: "session", date },
+        { kind: "ticket", date },
+      ],
+      Date.parse(date),
+    ),
+    0.25,
+  );
+});

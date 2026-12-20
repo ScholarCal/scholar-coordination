@@ -51,3 +51,19 @@ For each ticket type:
 ## Cost note
 
 `usage.ts` prices at Anthropic first-party API list rates and dedupes repeated usage by message id. A subscription bills differently, so use it to compare models, not to reconcile an invoice. Update `prices` when list prices change.
+
+## Runner sessions and daily usage
+
+The runner writes one `kind: "session"` row per terminal job. It retains the original start and quota through continuations. The final dispatch ID identifies the row. Times are Unix seconds, PRs are unique numbers from GitHub pull links across replies, and session `first_pass` means done with zero continuations. Sprint and roadmap count only ticket rows. Keep recording ticket review outcomes separately.
+
+```sh
+node "$S/runner.ts" backfill
+node "$S/usage.ts" --hermes /path/to/state.db --since 2026-12-19T00:00:00-05:00 --until 2026-12-20T00:00:00-05:00
+node "$S/usage.ts" report --day 2026-12-19 --json
+```
+
+Backfill skips existing dispatches and leaves historical quota fields null. For reporting, add `"coordinator": {"hermes_db": "/path/to/state.db"}` to private config.json or override it with `--hermes PATH`. Node 22.18+ with SQLite enabled opens the database read-only. Direct queries accept `--session ID` and optional ISO bounds (inclusive start, exclusive end). The database contains whole-session totals, so each session belongs to its local start day. A shared database includes all matching sessions across projects. Model context suffixes such as `[1m]` are removed before aggregation. Unknown rates leave the combined cost null.
+
+Worker jobs belong to their local finish day. Each lane shows job count, summed quota changes in percentage points and recorded token totals. Compare `quota_jobs` and `token_jobs` to `jobs` for coverage. Shared accounts, overlapping jobs and resets can distort quota deltas. Missing samples contribute nothing. An entirely missing measurement is null.
+
+The offloaded estimate uses the single observed coordinator model, falling back to the coordinator role in routing.json for mixed or missing usage. It charges cached input at cache-read rates and remaining input at ordinary rates. Reasoning is already included in output. The estimate covers measured jobs only and leaves dollar cost null without a known price. Omit `--json` for a readable report.
