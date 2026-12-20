@@ -14,18 +14,26 @@ function scan(home: string, start: number, end: number, ids: string[]) {
     total: 0,
   };
   const missing = new Set(markers);
-  const date = new Date(start * 1000);
-  date.setHours(0, 0, 0, 0);
-  for (; date.getTime() <= end * 1000; date.setDate(date.getDate() + 1)) {
-    const dir = path.join(
-      home,
-      "sessions",
-      ...date.toLocaleDateString("sv-SE").split("-"),
-    );
+  // Logs can be partitioned by UTC or by the worker's local day.
+  const days = new Set<string>();
+  function addDays(first: number, last: number) {
+    for (let day = first; day <= last; day += 86400000)
+      days.add(new Date(day).toISOString().slice(0, 10));
+  }
+  const first = new Date(start * 1000);
+  const last = new Date(end * 1000);
+  const localDay = (d: Date) =>
+    Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  addDays(localDay(first), localDay(last));
+  addDays(first.setUTCHours(0, 0, 0, 0), last.getTime());
+  for (const day of days) {
+    const dir = path.join(home, "sessions", ...day.split("-"));
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
       if (!name.endsWith(".jsonl")) continue;
-      const lines = fs.readFileSync(path.join(dir, name), "utf8").split("\n");
+      const lines = fs
+        .readFileSync(path.join(dir, name), "utf8")
+        .split(/\r?\n/);
       if (!lines.some((line) => line.includes("Job-ID:"))) continue;
       let match = false,
         last;
@@ -61,7 +69,19 @@ function scan(home: string, start: number, end: number, ids: string[]) {
   }
   return missing.size === 0 && markers.size ? totals : null;
 }
-export function workerTokens(logs: Row | undefined, job: Row) {
+export function workerTokens(
+  logs: Row | undefined,
+  job: Row,
+  run: (
+    host: string,
+    input: string,
+  ) => { status: number | null; stdout: string } = (host, input) =>
+    spawnSync(
+      "ssh",
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, "node -"],
+      { input, encoding: "utf8", timeout: 30000, maxBuffer: 4096 },
+    ),
+) {
   if (!logs?.codex_home || !job.started || !job.finished) return null;
   try {
     const args: [string, number, number, string[]] = [
@@ -71,28 +91,13 @@ export function workerTokens(logs: Row | undefined, job: Row) {
       job.attempts ?? [job.dispatch_id],
     ];
     if (!logs.host) return scan(...args);
-    const result = spawnSync(
-      "ssh",
-      [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "--",
-        logs.host,
-        "node -",
-      ],
-      {
-        input:
-          "console.log(JSON.stringify((" +
-          scan.toString() +
-          ")(..." +
-          JSON.stringify(args) +
-          ")));",
-        encoding: "utf8",
-        timeout: 30000,
-        maxBuffer: 4096,
-      },
+    const result = run(
+      logs.host,
+      "console.log(JSON.stringify((" +
+        scan.toString() +
+        ")(..." +
+        JSON.stringify(args) +
+        ")));",
     );
     if (result.status !== 0) return null;
     const totals = JSON.parse(result.stdout);

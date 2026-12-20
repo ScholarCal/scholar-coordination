@@ -331,7 +331,7 @@ function validateWorkers(lanes: Record<string, Row>) {
     )
       throw Error(name + ": invalid usage_cap");
     if (lane.transport === "ssh") {
-      if (!lane.host) throw Error(name + ": configure SSH host");
+      if (!lane.host) console.warn(name + ": skipping unconfigured SSH host");
     } else if (
       lane.transport !== "scholarcal" ||
       !lane.runtime ||
@@ -617,9 +617,14 @@ export class Runner {
             this.lanes = updated;
           }
           const state: State = load_json(this.path, { jobs: [] });
-          for (const j of state.jobs)
-            if (ACTIVE.includes(j.status) && !Object.hasOwn(this.lanes, j.lane))
+          for (const j of state.jobs) {
+            if (!ACTIVE.includes(j.status)) continue;
+            if (!Object.hasOwn(this.lanes, j.lane))
               throw Error("unknown queue lane");
+            const lane = this.lanes[j.lane];
+            if (lane.transport === "ssh" && !lane.host)
+              throw Error(j.lane + ": configure SSH host");
+          }
           await this.tick(state);
           await this.dispatch(state);
           save(this.path, state);
@@ -631,7 +636,12 @@ export class Runner {
     });
   }
 }
-export async function main(args = process.argv.slice(2), directory?: string) {
+export async function main(
+  args = process.argv.slice(2),
+  directory?: string,
+  probe: (args: string[]) => void = (args) =>
+    execFileSync("ssh", args, { timeout: 30000, stdio: "inherit" }),
+) {
   const commands = {
     enqueue: "--from-jobs!",
     run: "",
@@ -676,24 +686,20 @@ export async function main(args = process.argv.slice(2), directory?: string) {
     const errors: string[] = [];
     for (const [name, lane] of Object.entries(lanes as Record<string, Row>)) {
       try {
-        if (lane.transport === "ssh") {
+        if (lane.transport === "ssh" && lane.host) {
           let cmd = [...argv(lane.command).slice(0, -1), "--version"]
             .map(quote)
             .join(" ");
           if (lane.cwd) cmd = "cd " + quote(lane.cwd) + " && " + cmd;
-          execFileSync(
-            "ssh",
-            [
-              "-o",
-              "BatchMode=yes",
-              "-o",
-              "ConnectTimeout=10",
-              "--",
-              lane.host,
-              cmd,
-            ],
-            { timeout: 30000, stdio: "inherit" },
-          );
+          probe([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "--",
+            lane.host,
+            cmd,
+          ]);
         }
       } catch (e) {
         errors.push(name + ": " + String(e));

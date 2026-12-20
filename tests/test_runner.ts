@@ -240,7 +240,7 @@ test("device session thread and calendar", async (t) => {
   assert.equal(calls[4].key, "KEY");
 });
 
-import { mkdirSync, readFileSync, utimesSync } from "node:fs";
+import { mkdirSync, utimesSync } from "node:fs";
 import { load_ledger } from "../skills/scholar-coordination/scripts/common.ts";
 import { workerTokens } from "../skills/scholar-coordination/scripts/token_logs.ts";
 test("terminal sessions and historical backfill are idempotent", async (t) => {
@@ -294,7 +294,7 @@ test("device continuation counts only last cumulative usage in each matching log
   const dir = join(
     root,
     "sessions",
-    ...new Date(job.started * 1000).toLocaleDateString("sv-SE").split("-"),
+    ...new Date(job.started * 1000).toISOString().slice(0, 10).split("-"),
   );
   mkdirSync(dir, { recursive: true });
   const count = (n: number) => ({
@@ -319,13 +319,18 @@ test("device continuation counts only last cumulative usage in each matching log
     writeFileSync(
       join(dir, name + ".jsonl"),
       [
-        { payload: { type: "user_message", message: "Job-ID: " + marker } },
+        {
+          payload: {
+            type: "user_message",
+            message: "Job-ID: " + marker + "\r\n",
+          },
+        },
         count(3),
         { payload: { message: "resume" } },
         count(10),
       ]
         .map((x) => JSON.stringify(x))
-        .join("\n"),
+        .join("\r\n"),
     );
   }
   await answer("CONTINUE NEEDED");
@@ -345,25 +350,30 @@ test("device continuation counts only last cumulative usage in each matching log
     reasoning: 2,
     total: 28,
   });
-  const old = process.env.PATH;
-  try {
-    process.env.PATH = root + ":" + old;
-    writeFileSync(
-      join(root, "ssh"),
-      '#!/bin/sh\necho "$@" >> "' + root + '/calls"\nexec node -\n',
-      { mode: 0o755 },
-    );
-    assert.deepEqual(
-      workerTokens({ ...lane.token_logs, host: "worker" }, job),
-      r.tokens,
-    );
-    assert.equal(
-      readFileSync(join(root, "calls"), "utf8").trim().split("\n").length,
-      1,
-    );
-  } finally {
-    process.env.PATH = old;
-  }
+  const hosts: string[] = [];
+  const remote = workerTokens(
+    { ...lane.token_logs, host: "worker" },
+    job,
+    (host, input) => {
+      hosts.push(host);
+      return {
+        status: 0,
+        stdout: execFileSync(process.execPath, ["-"], {
+          input,
+          encoding: "utf8",
+        }),
+      };
+    },
+  );
+  assert.deepEqual(hosts, ["worker"]);
+  assert.deepEqual(remote, r.tokens);
+});
+test("runner rejects queued work on an unconfigured SSH host", async (t) => {
+  const { lane, loop, state, prompts } = fixture(t);
+  lane.host = "";
+  save(loop.path, state);
+  await assert.rejects(loop.run(), /a: configure SSH host/);
+  assert.deepEqual(prompts, []);
 });
 test("routing rejects misplaced prompt and check probes only version", async (t) => {
   const { lane, lanes, root, loop } = fixture(t);
@@ -371,21 +381,12 @@ test("routing rejects misplaced prompt and check probes only version", async (t)
   await assert.rejects(loop.run(), /a: .*final -p/);
   lane.command = ["agy", "--model", "m", "--prompt"];
   save(join(root, "routing.json"), { lanes });
-  const old = process.env.PATH;
-  try {
-    process.env.PATH = root + ":" + old;
-    writeFileSync(
-      join(root, "ssh"),
-      '#!/bin/sh\necho "$@" > "' + root + '/probe"\n',
-      { mode: 0o755 },
-    );
-    await main(["check"], root);
-    const probe = readFileSync(join(root, "probe"), "utf8");
-    assert.match(probe, /agy.*--model.*m.*--version/);
-    assert.doesNotMatch(probe, /--prompt/);
-  } finally {
-    process.env.PATH = old;
-  }
+  const probes: string[][] = [];
+  await main(["check"], root, (args) => probes.push(args));
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].at(-2), "example");
+  assert.match(probes[0].at(-1)!, /agy.*--model.*m.*--version/);
+  assert.doesNotMatch(probes[0].at(-1)!, /--prompt/);
 });
 test("fast exit 2 trips once even after delayed poll, edit or clear unlocks only queued work", async (t) => {
   const { lanes, loop, root, state, row, job, dispatch, prompts } = fixture(t);

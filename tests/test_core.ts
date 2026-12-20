@@ -38,6 +38,11 @@ function fixture(t: test.TestContext) {
   }
   return { home, run, cli, wt: join(home, "acme-01") };
 }
+test("runner accepts default init routing with an empty queue", (t) => {
+  const { home, cli } = fixture(t);
+  cli("init", home);
+  cli("runner", "--repo", home, "run");
+});
 test("templates differ only in title line", () => {
   const [a, b] = ["AGENTS.md", "GEMINI.md"].map((n) =>
     read(template(n)).trimEnd().split("\n"),
