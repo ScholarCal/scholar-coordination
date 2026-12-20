@@ -28,6 +28,9 @@ function fixture(t: test.TestContext) {
       max_in_flight: 1,
       usage_cap: 60,
       transport: "ssh",
+      command: ["codex", "exec"],
+      host: "example",
+      model: "codex",
     },
     lanes = { a: lane };
   const loop = new Runner(root, { runner: { max_continues: 1 } }, lanes);
@@ -235,4 +238,208 @@ test("device session thread and calendar", async (t) => {
   assert.equal(calls[3].headers["Mcp-Session-Id"], "session");
   assert.equal(calls[4].body.idempotency_key, "attempt");
   assert.equal(calls[4].key, "KEY");
+});
+
+import { mkdirSync, utimesSync } from "node:fs";
+import { load_ledger } from "../skills/scholar-coordination/scripts/common.ts";
+import { workerTokens } from "../skills/scholar-coordination/scripts/token_logs.ts";
+test("terminal sessions and historical backfill are idempotent", async (t) => {
+  const { root, job, loop, state, lanes, dispatch, answer } = fixture(t);
+  save(join(root, "routing.json"), { lanes });
+  await dispatch();
+  assert.ok(job.quota_before_at);
+  loop.sample = () => 17;
+  await answer(
+    "https://github.com/o/r/pull/42 and https://github.com/o/r/pull/42/files",
+  );
+  const [r] = load_ledger(root);
+  assert.deepEqual(
+    [
+      r.kind,
+      r.dispatch_id,
+      r.key,
+      r.status,
+      r.first_pass,
+      r.quota_before,
+      r.quota_after,
+      r.prs,
+      r.tokens,
+    ],
+    ["session", job.dispatch_id, job.key, "done", true, 10, 17, [42], null],
+  );
+  assert.equal(r.duration_s, r.finished - r.started);
+  state.jobs.push(
+    { ...job, status: "blocked", dispatch_id: "old" },
+    { ...job, status: "queued_cont", dispatch_id: "waiting" },
+  );
+  save(loop.path, state);
+  await main(["backfill"], root);
+  await main(["backfill"], root);
+  assert.deepEqual(
+    load_ledger(root).map((x) => [x.dispatch_id, x.quota_before]),
+    [
+      [job.dispatch_id, 10],
+      ["old", null],
+    ],
+  );
+});
+test("device continuation counts only last cumulative usage in each matching log", async (t) => {
+  const { lane, root, loop, job, prompts, dispatch, answer } = fixture(t);
+  lane.transport = "scholarcal";
+  loop.transports.scholarcal = loop.transports.ssh;
+  lane.token_logs = { codex_home: root };
+  await dispatch();
+  const id = job.dispatch_id;
+  assert.ok(prompts[0].includes("\nJob-ID: " + id + "\n"));
+  const dir = join(
+    root,
+    "sessions",
+    ...new Date(job.started * 1000).toISOString().slice(0, 10).split("-"),
+  );
+  mkdirSync(dir, { recursive: true });
+  const count = (n: number) => ({
+    payload: {
+      type: "token_count",
+      info: {
+        total_token_usage: {
+          input_tokens: n,
+          cached_input_tokens: 2,
+          output_tokens: 4,
+          reasoning_output_tokens: 1,
+          total_tokens: n + 4,
+        },
+      },
+    },
+  });
+  for (const [name, marker] of [
+    ["same", id],
+    ["another", id],
+    ["other", id + "-other"],
+  ]) {
+    writeFileSync(
+      join(dir, name + ".jsonl"),
+      [
+        {
+          payload: {
+            type: "user_message",
+            message: "Job-ID: " + marker + "\r\n",
+          },
+        },
+        count(3),
+        { payload: { message: "resume" } },
+        count(10),
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\r\n"),
+    );
+  }
+  await answer("CONTINUE NEEDED");
+  assert.equal(load_ledger(root).length, 0);
+  loop.sample = () => 24;
+  await dispatch();
+  await answer("done");
+  const [r] = load_ledger(root);
+  assert.deepEqual(
+    [r.first_pass, r.conts, r.quota_before, r.quota_after],
+    [false, 1, 10, 24],
+  );
+  assert.deepEqual(r.tokens, {
+    input: 20,
+    cached_input: 4,
+    output: 8,
+    reasoning: 2,
+    total: 28,
+  });
+  const hosts: string[] = [];
+  const remote = workerTokens(
+    { ...lane.token_logs, host: "worker" },
+    job,
+    (host, input) => {
+      hosts.push(host);
+      return {
+        status: 0,
+        stdout: execFileSync(process.execPath, ["-"], {
+          input,
+          encoding: "utf8",
+        }),
+      };
+    },
+  );
+  assert.deepEqual(hosts, ["worker"]);
+  assert.deepEqual(remote, r.tokens);
+});
+test("runner rejects queued work on an unconfigured SSH host", async (t) => {
+  const { lane, loop, state, prompts } = fixture(t);
+  lane.host = "";
+  save(loop.path, state);
+  await assert.rejects(loop.run(), /a: configure SSH host/);
+  assert.deepEqual(prompts, []);
+});
+test("routing rejects misplaced prompt and check probes only version", async (t) => {
+  const { lane, lanes, root, loop } = fixture(t);
+  lane.command = ["agy", "-p", "--model", "m"];
+  await assert.rejects(loop.run(), /a: .*final -p/);
+  lane.command = ["agy", "--model", "m", "--prompt"];
+  save(join(root, "routing.json"), { lanes });
+  const probes: string[][] = [];
+  await main(["check"], root, (args) => probes.push(args));
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].at(-2), "example");
+  assert.match(probes[0].at(-1)!, /agy.*--model.*m.*--version/);
+  assert.doesNotMatch(probes[0].at(-1)!, /--prompt/);
+});
+test("fast exit 2 trips once even after delayed poll, edit or clear unlocks only queued work", async (t) => {
+  const { lanes, loop, root, state, row, job, dispatch, prompts } = fixture(t);
+  const path = join(root, "routing.json");
+  save(path, { lanes });
+  enqueue(state, [{ ...row, key: "#2" }], lanes);
+  await dispatch();
+  job.attempt_started -= 90;
+  loop.transports.ssh.poll = () => ({
+    status: "failed",
+    code: 2,
+    elapsed_s: 1,
+    reply: "bad option",
+  });
+  await loop.tick(state);
+  await dispatch();
+  await loop.tick(state);
+  await dispatch();
+  assert.equal(job.status, "blocked");
+  assert.match(state.broken!.a.error, /exit 2.*bad option/);
+  assert.equal(prompts.length, 1);
+  assert.equal(load_ledger(root).length, 1);
+  utimesSync(path, 1, 1);
+  await dispatch();
+  assert.equal(prompts.length, 2);
+  assert.equal(state.broken!.a, undefined);
+  await loop.tick(state);
+  assert.ok(load_json(loop.path).broken.a);
+  await main(["clear", "a"], root);
+  assert.equal(load_json(loop.path).broken.a, undefined);
+  assert.equal(job.status, "blocked");
+});
+test("quota errors never trip SSH circuit", async (t) => {
+  const { loop, state, dispatch } = fixture(t);
+  await dispatch();
+  loop.transports.ssh.poll = () => ({
+    status: "failed",
+    code: 2,
+    reply: "usage limit",
+  });
+  await loop.tick(state);
+  assert.equal(state.broken, undefined);
+  assert.equal(state.jobs[0].status, "blocked");
+});
+test("missing logs and unavailable closing sample leave the job done", async (t) => {
+  const { dispatch, loop, lane, root, answer, job } = fixture(t);
+  lane.token_logs = { codex_home: root };
+  await dispatch();
+  loop.sample = () => {
+    throw Error("unavailable");
+  };
+  await answer();
+  assert.equal(job.status, "done");
+  const [row] = load_ledger(root);
+  assert.deepEqual([row.tokens, row.quota_after], [null, null]);
 });

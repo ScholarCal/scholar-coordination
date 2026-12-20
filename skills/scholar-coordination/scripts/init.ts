@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { validateRouting } from "./common.ts";
 import {
   mkdirSync,
   readFileSync,
@@ -60,6 +61,9 @@ mkdirSync(join(sd, "sprints"), { recursive: true });
 mkdirSync(memory, { recursive: true });
 copy(sd, "config.json");
 copy(sd, "routing.json");
+validateRouting(
+  JSON.parse(readFileSync(join(sd, "routing.json"), "utf8")).lanes ?? {},
+);
 copy(memory, "review-patterns.md");
 const ledger = join(sd, "ledger.jsonl"),
   index = join(memory, "MEMORY.md");

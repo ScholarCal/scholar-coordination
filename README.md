@@ -55,6 +55,19 @@ node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project run  
 
 **New here? Read the [user guide](docs/USER_GUIDE.md).** It follows a demo project through a coordinator's week with the real output of every command.
 
+## Ledger
+
+The runner appends one session to `ledger.jsonl` when a job finishes, fails or blocks. Run `npx scholar-coordination runner backfill` once to recover older jobs. Historical quota readings remain unknown.
+
+Set `"coordinator": {"hermes_db": "/absolute/path/to/state.db"}` in private `config.json` to include Hermes usage. For exact Codex counts, add `"token_logs": {"codex_home": "/home/worker/.codex", "host": "worker"}` to the lane in `routing.json`. Omit `host` for local logs.
+
+```sh
+npx scholar-coordination usage report --day 2026-12-19 --json
+npx scholar-coordination usage --hermes /absolute/path/to/state.db --session SESSION_ID
+```
+
+The [daily report](skills/scholar-coordination/references/metrics.md) prices recorded worker tokens at coordinator list rates. This estimates offloaded work. Actual subscription savings depend on billing and how the coordinator would have done the work.
+
 ## Install
 
 ### npm CLI

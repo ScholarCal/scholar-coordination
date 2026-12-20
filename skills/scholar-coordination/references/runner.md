@@ -78,3 +78,15 @@ for manual inspection. Verify remote progress before retrying.
 Create `STOP` in the state directory to stop polling and dispatch. Already sent
 work can finish. Remove the file and rerun to resume. The loop exits when no
 queued or running work remains, including when all remaining jobs are blocked.
+
+## SSH checks and recovery
+
+Put options before the final prompt argument, for example `["agy", "--model", "m", "-p"]`. Only `-p`, `--prompt` or `exec` may end the command. Init and route check order. Configure all lane hosts or device settings before running. Run `node "$S/runner.ts" check` to validate lanes and probe SSH commands with the final argument replaced by `--version`. Normal startup validates without probing.
+
+A nonzero SSH exit in under 60 seconds blocks that job immediately. A recognized usage-limit reply blocks only the job. Other fast failures also store the error and routing modification time in `queue_state.json` under `broken`. Fix routing.json or run `node "$S/runner.ts" clear LANE` after repairing the host. Queued jobs can then run. Inspect the failed job before explicitly re-enqueuing it.
+
+## Codex logs
+
+First prompts include a unique `Job-ID:` line. To count tokens, add `"token_logs": {"codex_home": "/absolute/path/.codex"}` to a lane. Add `"host": "worker-alias"` inside that object for remote logs. The host needs Node 22.18+ on its noninteractive SSH path. A single SSH invocation scans on the host and returns only totals.
+
+The scanner looks in `sessions/YYYY/MM/DD/*.jsonl` from start through finish on the log host. It uses each matching file's last cumulative token count once, including same-thread continuations. Use a fresh session per job to avoid counting unrelated history. Missing or unreadable data leaves tokens null and does not block completion. See [daily usage](metrics.md#runner-sessions-and-daily-usage).

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { validateRouting } from "./common.ts";
 import { jsonLine } from "./common.ts";
 import { join } from "node:path";
 import {
@@ -21,6 +22,7 @@ if (attempt < 0) fail("--attempt cannot be negative");
 const sd = state_dir(a.repo),
   routing = load_json(join(sd, "routing.json"));
 if (!routing) fail("no routing.json in " + sd + "; run init.ts first");
+validateRouting(routing.lanes ?? {});
 let result: Row;
 if (a.role) {
   if (!Object.hasOwn(routing.roles, a.role)) fail("unknown role " + a.role);

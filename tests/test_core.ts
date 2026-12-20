@@ -38,6 +38,11 @@ function fixture(t: test.TestContext) {
   }
   return { home, run, cli, wt: join(home, "acme-01") };
 }
+test("runner accepts default init routing with an empty queue", (t) => {
+  const { home, cli } = fixture(t);
+  cli("init", home);
+  cli("runner", "--repo", home, "run");
+});
 test("templates differ only in title line", () => {
   const [a, b] = ["AGENTS.md", "GEMINI.md"].map((n) =>
     read(template(n)).trimEnd().split("\n"),
@@ -233,4 +238,37 @@ test("reject invalid CLI choices before reading project or calling a transport",
     assert.equal(result.status, 2);
     assert.match(result.stderr, /invalid (status|bump)/);
   }
+});
+test("init and route reject misplaced SSH prompt options", (t) => {
+  const { home, cli, run } = fixture(t);
+  cli("init", home);
+  const path = join(cli("state_dir", home).trim(), "routing.json"),
+    r = load_json(path);
+  r.lanes["gemini-a"].command = ["agy", "-p", "--model", "m"];
+  writeFileSync(path, JSON.stringify(r));
+  for (const p of [
+    run("init", home),
+    run("route", "M:feature:db", "--repo", home),
+  ]) {
+    assert.notEqual(p.status, 0);
+    assert.match(p.stderr, /gemini-a: .*final -p/);
+  }
+});
+test("sprint ignores session rows", (t) => {
+  const { home, cli } = fixture(t);
+  cli("init", home);
+  const root = cli("state_dir", home).trim();
+  writeFileSync(
+    join(root, "ledger.jsonl"),
+    JSON.stringify({
+      kind: "session",
+      type: "M:docs:ui",
+      date: "2026-12-18",
+      lane: "gemini-a",
+    }),
+  );
+  assert.doesNotMatch(
+    cli("sprint", "--repo", home, "--today", "2026-12-18"),
+    /M:docs:ui/,
+  );
 });
