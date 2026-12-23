@@ -597,7 +597,10 @@ test("lane toggles preserve broken workers until repair", async (t) => {
 function deviceFixture(t: test.TestContext, tool: (params: Row) => Row) {
   const setup = fixture(t);
   Object.assign(setup.lane, {
-    transport: "scholarcal", device_id: "device", runtime: "codex", max_in_flight: 2,
+    transport: "scholarcal",
+    device_id: "device",
+    runtime: "codex",
+    max_in_flight: 2,
   });
   const client = new ScholarCal({}, async (_, body) => {
     const result = body.method === "tools/call" ? tool(body.params) : {};
@@ -607,13 +610,21 @@ function deviceFixture(t: test.TestContext, tool: (params: Row) => Row) {
   return { ...setup, client };
 }
 
-const receipt = { structuredContent: { message: { id: "mid", thread_id: "tid" } } };
+const receipt = {
+  structuredContent: { message: { id: "mid", thread_id: "tid" } },
+};
 
 test("device poll and dispatch share one initialized session", async (t) => {
   const { loop, state, client, row, lanes, job } = deviceFixture(t, (params) =>
-    params.name === "get_device_message" ? { structuredContent: { status: "delivered" } } : receipt,
+    params.name === "get_device_message"
+      ? { structuredContent: { status: "delivered" } }
+      : receipt,
   );
-  Object.assign(job, { status: "running", mid: "first", transport: "scholarcal" });
+  Object.assign(job, {
+    status: "running",
+    mid: "first",
+    transport: "scholarcal",
+  });
   enqueue(state, [{ ...row, key: "#2", branch: "work/2" }], lanes);
   let starts = 0;
   const post = client.post;
@@ -623,7 +634,10 @@ test("device poll and dispatch share one initialized session", async (t) => {
   };
   await Promise.all([loop.tick(state), loop.dispatch(state)]);
   assert.equal(starts, 1);
-  assert.deepEqual(state.jobs.map(j => j.status), ["running", "running"]);
+  assert.deepEqual(
+    state.jobs.map((j) => j.status),
+    ["running", "running"],
+  );
 });
 
 test("device result without content reports a protocol error", async (t) => {
@@ -636,7 +650,9 @@ test("device fetch failure backs off and replays the same send after reload", as
   const { loop, state, job } = deviceFixture(t, ({ arguments: args }) => {
     calls.push(args);
     if (calls.length === 1)
-      throw new TypeError("fetch failed", { cause: Object.assign(Error("private brief"), { code: "ECONNRESET" }) });
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(Error("private brief"), { code: "ECONNRESET" }),
+      });
     return receipt;
   });
   await loop.dispatch(state);
@@ -652,4 +668,103 @@ test("device fetch failure backs off and replays the same send after reload", as
   assert.equal(restored.jobs[0].error, undefined);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], calls[0]);
+});
+
+test("device retries stop after three sends including a hosted tool error", async (t) => {
+  const ids: string[] = [];
+  const { loop, state, job } = deviceFixture(t, ({ arguments: args }) => {
+    ids.push(args.message_id);
+    if (ids.length === 1) throw Error("HTTP 503");
+    if (ids.length === 2)
+      return { isError: true, structuredContent: { ok: false, status: 429 } };
+    return { status: 502, error: "private brief" };
+  });
+  for (const status of ["queued", "queued", "blocked"]) {
+    await loop.dispatch(state);
+    assert.equal(job.status, status);
+    job.attempt_started -= 300;
+  }
+  await loop.dispatch(state);
+  assert.deepEqual(ids, Array(3).fill(job.dispatch_id));
+  assert.deepEqual(job.attempts, [job.dispatch_id]);
+  assert.match(job.error, /HTTP 502$/);
+  assert.doesNotMatch(job.error, /private/);
+});
+
+test("session loss resets the session and preserves continuation identity", async (t) => {
+  const calls: Row[] = [];
+  const { loop, state, job, client } = deviceFixture(t, () => receipt);
+  Object.assign(job, {
+    status: "queued_cont",
+    thread: "original",
+    dispatch_id: "previous",
+  });
+  let sessions = 0;
+  client.post = async (_, body, _key, headers) => {
+    if (body.method === "initialize") {
+      assert.equal(headers?.["Mcp-Session-Id"], undefined);
+      return [{ "mcp-session-id": String(++sessions) }, '{"result":{}}'];
+    }
+    assert.equal(headers?.["Mcp-Session-Id"], String(sessions));
+    if (!body.id) return [{}, ""];
+    calls.push(body.params.arguments);
+    if (sessions === 1) throw Error("HTTP 404");
+    if (sessions === 2)
+      return [
+        {},
+        "data: " +
+          JSON.stringify({
+            id: body.id,
+            error: { message: "Session expired" },
+          }),
+      ];
+    return [{}, JSON.stringify({ result: receipt })];
+  };
+  for (const status of ["queued_cont", "queued_cont", "running"]) {
+    await loop.dispatch(state);
+    assert.equal(job.status, status);
+    job.attempt_started -= 300;
+  }
+  assert.equal(job.conts, 1);
+  assert.notEqual(job.dispatch_id, "previous");
+  assert.equal(calls[0].thread_id, "original");
+  assert.equal(calls[0].message, RESUME);
+  assert.deepEqual(calls, Array(3).fill(calls[0]));
+});
+
+test("permanent device errors block immediately without exposing the request", async (t) => {
+  for (const problem of ["prompt", "endpoint", "denied", "malformed"]) {
+    const { loop, job, state, client } = deviceFixture(t, () =>
+      problem === "denied"
+        ? {
+            isError: true,
+            structuredContent: { status: 403, error: "private brief" },
+          }
+        : { content: [{ text: "private brief" }] },
+    );
+    if (problem === "prompt") job.prompt = "brief".repeat(1601);
+    if (problem === "endpoint")
+      client.post = async () => {
+        throw Error("HTTP 404");
+      };
+    await loop.dispatch(state);
+    assert.equal(job.status, "blocked", problem);
+    assert.match(job.error, /8000 characters|HTTP 40[34]|invalid MCP content/);
+    assert.doesNotMatch(job.error, /private|brief/);
+  }
+});
+
+test("a routing edit prevents replay to another device", async (t) => {
+  let sends = 0;
+  const { root, loop, job, state, lane } = deviceFixture(t, () => {
+    sends++;
+    throw TypeError("fetch failed");
+  });
+  await loop.dispatch(state);
+  job.attempt_started -= 300;
+  lane.device_id = "replacement";
+  save(join(root, "routing.json"), { lanes: loop.lanes });
+  await loop.dispatch(state);
+  assert.equal(job.status, "blocked");
+  assert.equal(sends, 1);
 });
