@@ -91,6 +91,8 @@ const post: Post = async (url, body, key, headers) => {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(60000),
   });
+  if (res.status === 404 && headers?.["Mcp-Session-Id"])
+    throw Error("MCP session lost");
   if (!res.ok) throw Error("HTTP " + res.status);
   return [Object.fromEntries(res.headers.entries()), await res.text()];
 };
@@ -127,15 +129,23 @@ export class ScholarCal implements Transport {
       for (const line of raw.split(/\r?\n/))
         if (line.startsWith("data:") && line.slice(5).trim()) {
           const message = JSON.parse(line.slice(5));
+          if (message.id === body.id && message.error) throw rpcError(message.error);
           if (message.id === body.id && message.result) return message.result;
         }
       throw Error("missing MCP response");
     }
     const msg = JSON.parse(raw);
-    if (!msg.result) throw Error("missing MCP response");
+    if (msg?.error) throw rpcError(msg.error);
+    if (!msg?.result) throw Error("missing MCP response");
     return msg.result;
   }
-  async call(name: string, args: Row): Promise<Row> {
+  private tail = Promise.resolve();
+  call(name: string, args: Row): Promise<Row> {
+    const next = this.tail.then(() => this.invoke(name, args));
+    this.tail = next.then(() => {}, () => {});
+    return next;
+  }
+  private async invoke(name: string, args: Row): Promise<Row> {
     try {
       if (!this.ready) {
         await this.rpc("initialize", {
@@ -147,10 +157,17 @@ export class ScholarCal implements Transport {
         this.ready = true;
       }
       const result = await this.rpc("tools/call", { name, arguments: args });
-      if (result.isError) throw Error("device tool error");
+      if (result.structuredContent == null && !Array.isArray(result.content))
+        throw Error("missing MCP content");
       const data =
         result.structuredContent ??
-        JSON.parse(result.content.map((c: Row) => c.text || "").join(""));
+        JSON.parse(result.content.map((c: Row) => c?.text || "").join("") || "{}");
+      if (result.isError || data?.ok === false) {
+        if (Number.isInteger(data?.status)) throw Error("HTTP " + data.status);
+        if (data?.error === "fetch failed") throw TypeError("fetch failed");
+        throw Error("device tool error");
+      }
+      if (!data || typeof data !== "object") throw Error("invalid MCP content");
       return data.message ?? data;
     } catch (e) {
       this.ready = false;
@@ -353,8 +370,29 @@ function waitReason(state: State, lanes: Row, job: Row) {
     return "waiting for " + job.after;
 }
 
+function rpcError(error: Row) {
+  if (/session.*(lost|expired|invalid|not found)|invalid session/i.test(error.message))
+    return Error("MCP session lost");
+  return Error("MCP request failed");
+}
+
+function transient(e: unknown) {
+  return e instanceof Error && (
+    e.name === "TimeoutError" ||
+    /^(fetch failed|terminated|MCP session lost|HTTP (408|429|5[0-9]{2}))$/.test(e.message)
+  );
+}
+
+// Only expose known diagnostics. Raw server bodies and subprocess errors can
+// include prompts, authorization headers or entire command lines.
 function logError(job: Row, action: string, e: unknown) {
-  job.error = action + ": " + (e instanceof Error ? e.name : "Error");
+  const err = e instanceof Error ? e : Error();
+  const safe = /^(HTTP [0-9]{3}|fetch failed|terminated|MCP session lost|MCP request failed|missing MCP (response|content)|invalid MCP content|device tool error|missing device receipt|missing key|configure device and runtime|device prompt exceeds 8000 characters|invalid reply)$/;
+  const cause = (err.cause as Row | undefined)?.code;
+  job.error = action + ": " + (err instanceof TypeError ? "TypeError" : err.name === "TimeoutError" ? "TimeoutError" : "Error");
+  if (safe.test(err.message)) job.error += ": " + err.message;
+  if (typeof cause === "string" && /^(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(cause))
+    job.error += " (cause " + cause + ")";
   console.error(job.key, job.error);
 }
 const now = () => Date.now() / 1000;
@@ -578,6 +616,8 @@ export class Runner {
     ];
     for (const job of pending) {
       if (this.stopped()) return;
+      const retry = Number(/^dispatch: retry ([12]) /.exec(job.error ?? "")?.[1] ?? 0);
+      if (retry && now() < job.attempt_started + 60 * retry) continue;
       const reason = waitReason(state, this.lanes, job);
       if (reason) {
         job.wait_reason = reason;
@@ -639,14 +679,21 @@ export class Runner {
         : "pinned";
       const previous = job.status,
         continuing = previous === "queued_cont";
-      const id = randomUUID();
-      if (!continuing)
+      // Deduplication is scoped to the destination device.
+      if (retry && (lane.transport !== "scholarcal" || job.routing_mtime !== stamp)) {
+        job.status = "blocked";
+        job.error = "verify dispatch after routing change";
+        this.finish(state, job);
+        continue;
+      }
+      const id = retry ? job.dispatch_id : randomUUID();
+      if (!retry && !continuing)
         Object.assign(job, {
           started: now(),
           quota_before: used,
           quota_before_at: state.limits![label].at,
         });
-      if (!continuing || lane.transport === "ssh")
+      if (!retry && (!continuing || lane.transport === "ssh"))
         (job.attempts ??= []).push(id);
       let prompt = continuing ? RESUME : job.prompt;
       if (!continuing || lane.transport === "ssh")
@@ -674,11 +721,18 @@ export class Runner {
       try {
         receipt = await transport.send(lane, job, prompt);
       } catch (e) {
-        job.status = "blocked";
         logError(job, "dispatch", e);
+        if (lane.transport === "scholarcal" && transient(e) && retry < 2) {
+          // Persist the retry count in the existing diagnostic across restarts.
+          job.error = job.error.replace("dispatch: ", "dispatch: retry " + (retry + 1) + " ");
+          save(this.path, state);
+          continue;
+        }
+        job.status = "blocked";
         this.finish(state, job);
         continue;
       }
+      if (retry) delete job.error;
       Object.assign(job, {
         mid: receipt[0],
         thread: receipt[1],

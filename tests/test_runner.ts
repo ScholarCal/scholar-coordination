@@ -593,3 +593,63 @@ test("lane toggles preserve broken workers until repair", async (t) => {
   assert.equal(prompts.length, 0);
   assert.ok(saved.broken.a);
 });
+
+function deviceFixture(t: test.TestContext, tool: (params: Row) => Row) {
+  const setup = fixture(t);
+  Object.assign(setup.lane, {
+    transport: "scholarcal", device_id: "device", runtime: "codex", max_in_flight: 2,
+  });
+  const client = new ScholarCal({}, async (_, body) => {
+    const result = body.method === "tools/call" ? tool(body.params) : {};
+    return [{}, JSON.stringify({ result })];
+  });
+  setup.loop.transports.scholarcal = client;
+  return { ...setup, client };
+}
+
+const receipt = { structuredContent: { message: { id: "mid", thread_id: "tid" } } };
+
+test("device poll and dispatch share one initialized session", async (t) => {
+  const { loop, state, client, row, lanes, job } = deviceFixture(t, (params) =>
+    params.name === "get_device_message" ? { structuredContent: { status: "delivered" } } : receipt,
+  );
+  Object.assign(job, { status: "running", mid: "first", transport: "scholarcal" });
+  enqueue(state, [{ ...row, key: "#2", branch: "work/2" }], lanes);
+  let starts = 0;
+  const post = client.post;
+  client.post = (...args) => {
+    if (args[1].method === "initialize") starts++;
+    return post(...args);
+  };
+  await Promise.all([loop.tick(state), loop.dispatch(state)]);
+  assert.equal(starts, 1);
+  assert.deepEqual(state.jobs.map(j => j.status), ["running", "running"]);
+});
+
+test("device result without content reports a protocol error", async (t) => {
+  const { client, job } = deviceFixture(t, () => ({}));
+  await assert.rejects(client.poll(job), /missing MCP content/);
+});
+
+test("device fetch failure backs off and replays the same send after reload", async (t) => {
+  const calls: Row[] = [];
+  const { loop, state, job } = deviceFixture(t, ({ arguments: args }) => {
+    calls.push(args);
+    if (calls.length === 1)
+      throw new TypeError("fetch failed", { cause: Object.assign(Error("private brief"), { code: "ECONNRESET" }) });
+    return receipt;
+  });
+  await loop.dispatch(state);
+  assert.equal(job.status, "queued");
+  assert.match(job.error, /fetch failed.*ECONNRESET/);
+  assert.doesNotMatch(job.error, /private|brief/);
+  await loop.dispatch(state);
+  assert.equal(calls.length, 1);
+  const restored = load_json(loop.path);
+  restored.jobs[0].attempt_started -= 300;
+  await loop.dispatch(restored);
+  assert.equal(restored.jobs[0].status, "running");
+  assert.equal(restored.jobs[0].error, undefined);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], calls[0]);
+});
