@@ -294,16 +294,37 @@ export function enqueue(state: State, rows: Row[], lanes: Row) {
       .filter((j) => ACTIVE.includes(j.status) || j.status === "dispatching")
       .map(identity),
   );
-  const fields = ["key", "repo", "branch", "lane", "title", "prompt"];
+  const fields = ["key", "repo", "branch", "title", "prompt"];
   for (const row of rows) {
     if (!row || !fields.every((k) => typeof row[k] === "string" && row[k]))
       throw Error("invalid job");
-    if (!Object.hasOwn(lanes, row.lane)) throw Error("unknown queue lane");
-    if ("provider" in row && row.provider !== lanes[row.lane].provider)
+    const lane = "lane" in row ? row.lane : "auto";
+    const known = (name: unknown) =>
+      typeof name === "string" && Object.hasOwn(lanes, name);
+    if (lane !== "auto" && !known(lane)) throw Error("unknown queue lane");
+    for (const key of ["after", "provider"])
+      if (key in row && (typeof row[key] !== "string" || !row[key]))
+        throw Error("invalid job " + key);
+    if (
+      "lanes" in row &&
+      (!Array.isArray(row.lanes) || !row.lanes.every(known))
+    )
+      throw Error("invalid job lanes");
+    if (
+      lane !== "auto" &&
+      row.provider &&
+      row.provider !== lanes[lane].provider
+    )
       throw Error("job provider differs from lane");
     if (!seen.has(identity(row))) {
       state.jobs.push({
         ...Object.fromEntries(fields.map((k) => [k, row[k]])),
+        lane,
+        ...Object.fromEntries(
+          ["lanes", "provider", "after"]
+            .filter((k) => k in row)
+            .map((k) => [k, row[k]]),
+        ),
         status: "queued",
         conts: 0,
       });
@@ -311,6 +332,27 @@ export function enqueue(state: State, rows: Row[], lanes: Row) {
     }
   }
 }
+function counts(state: State, label: string) {
+  const jobs = state.jobs.filter((j) => j.lane === label);
+  const in_flight = jobs.filter((j) =>
+    ["running", "dispatching"].includes(j.status),
+  ).length;
+  const waiting = jobs.filter((j) =>
+    ["queued", "queued_cont"].includes(j.status),
+  ).length;
+  return { in_flight, waiting, load: in_flight + waiting };
+}
+
+function waitReason(state: State, lanes: Row, job: Row) {
+  if (job.lane !== "auto" && lanes[job.lane]?.disabled) return "lane disabled";
+  if (
+    job.after &&
+    state.jobs.findLast((j) => j.repo === job.repo && j.key === job.after)
+      ?.status !== "done"
+  )
+    return "waiting for " + job.after;
+}
+
 function logError(job: Row, action: string, e: unknown) {
   job.error = action + ": " + (e instanceof Error ? e.name : "Error");
   console.error(job.key, job.error);
@@ -345,6 +387,7 @@ export class Runner {
   path: string;
   config: Row;
   lanes: Record<string, Row>;
+  coordinator = "claude";
   max_continues: number;
   transports: Record<string, Transport>;
   calendar?: (job: Row) => Promise<void> | void;
@@ -519,34 +562,81 @@ export class Runner {
     return fs.existsSync(join(this.root, "STOP"));
   }
   async dispatch(state: State) {
-    for (const [label, lane] of Object.entries(this.lanes)) {
-      if (state.broken?.[label]) {
-        if (state.broken[label].mtime === this.routingTime()) continue;
-        delete state.broken[label];
-      }
-      const pending = (status: string) =>
-        state.jobs.find((j) => j.lane === label && j.status === status);
-      const job = pending("queued_cont") ?? pending("queued");
-      if (!job || this.stopped()) continue;
-      const maximum = lane.max_in_flight;
-      if (!Number.isInteger(maximum) || maximum < 1)
-        throw Error("invalid max_in_flight");
-      if (
-        state.jobs.filter((j) => j.lane === label && j.status === "running")
-          .length >= maximum
-      )
+    const available = new Map<string, number>();
+    const pinned = new Set<string>();
+    const stamp = this.routingTime();
+    for (const [label, failure] of Object.entries(state.broken ?? {}))
+      if (failure.mtime != null && failure.mtime !== stamp)
+        delete state.broken![label];
+
+    // Preserve the pinned queue's continuation priority and one start per cycle.
+    const queued = state.jobs.filter((j) => j.status === "queued");
+    const pending = [
+      ...state.jobs.filter((j) => j.status === "queued_cont"),
+      ...queued.filter((j) => j.lane !== "auto"),
+      ...queued.filter((j) => j.lane === "auto"),
+    ];
+    for (const job of pending) {
+      if (this.stopped()) return;
+      const reason = waitReason(state, this.lanes, job);
+      if (reason) {
+        job.wait_reason = reason;
         continue;
-      const transport = this.transports[lane.transport],
-        cap = percent(lane.usage_cap);
-      if (!transport) throw Error("unknown transport");
-      let used = 100;
-      try {
-        used = percent(this.sample(this.config, label, lane.provider));
-      } catch {
-        /* fail closed */
       }
-      (state.limits ??= {})[label] = { usedPercent: used, at: now() };
-      if (used >= cap || this.stopped()) continue;
+      delete job.wait_reason;
+      const auto = job.lane === "auto";
+      if (!auto && pinned.has(job.lane)) continue;
+      if (!auto) pinned.add(job.lane);
+      let best: { label: string; load: number; used: number } | undefined;
+      for (const [label, lane] of Object.entries(this.lanes)) {
+        if (auto) {
+          if (
+            label === this.coordinator ||
+            lane.role === "coordinator" ||
+            (job.provider && lane.provider !== job.provider) ||
+            (job.lanes && !job.lanes.includes(label))
+          )
+            continue;
+        } else if (label !== job.lane) continue;
+        if (
+          lane.disabled ||
+          state.broken?.[label] ||
+          (lane.transport === "ssh" && !lane.host)
+        )
+          continue;
+        const maximum = lane.max_in_flight;
+        if (!Number.isInteger(maximum) || maximum < 1)
+          throw Error("invalid max_in_flight");
+        const { in_flight, load } = counts(state, label);
+        if (in_flight >= maximum || (best && load > best.load)) continue;
+        let used = available.get(label);
+        if (used === undefined) {
+          try {
+            used = percent(this.sample(this.config, label, lane.provider));
+          } catch {
+            used = 100;
+          }
+          (state.limits ??= {})[label] = { usedPercent: used, at: now() };
+          available.set(label, used);
+        }
+        if (used >= percent(lane.usage_cap)) continue;
+        if (!best || load < best.load || used < best.used)
+          best = { label, load, used };
+      }
+      if (!best) {
+        job.wait_reason = "no eligible lane";
+        continue;
+      }
+      if (this.stopped()) return;
+      const { label, used, load } = best;
+      const lane = this.lanes[label],
+        transport = this.transports[lane.transport];
+      if (!transport) throw Error("unknown transport");
+      available.clear(); // Recheck gates after each send, even for shared accounts.
+      job.lane = label;
+      job.lane_reason ??= auto
+        ? `auto: lowest load (${load}) / ${100 - used}% left`
+        : "pinned";
       const previous = job.status,
         continuing = previous === "queued_cont";
       const id = randomUUID();
@@ -554,7 +644,7 @@ export class Runner {
         Object.assign(job, {
           started: now(),
           quota_before: used,
-          quota_before_at: state.limits[label].at,
+          quota_before_at: state.limits![label].at,
         });
       if (!continuing || lane.transport === "ssh")
         (job.attempts ??= []).push(id);
@@ -606,23 +696,25 @@ export class Runner {
   }
   async run() {
     validateWorkers(this.lanes);
-    let stamp = this.routingTime();
+    let stamp = this.routingTime() === 0 ? 0 : undefined;
     await locked(this.root, "loop.lock", async () => {
       while (!this.stopped()) {
         const active = await locked(this.root, "runner.lock", async () => {
           if (stamp !== this.routingTime()) {
             stamp = this.routingTime();
-            const updated = load_json(join(this.root, "routing.json")).lanes;
+            const routing = load_json(join(this.root, "routing.json"));
+            const updated = routing.lanes;
+            this.coordinator = routing.roles?.coordinator ?? "claude";
             validateWorkers(updated);
             this.lanes = updated;
           }
           const state: State = load_json(this.path, { jobs: [] });
           for (const j of state.jobs) {
-            if (!ACTIVE.includes(j.status)) continue;
+            if (!ACTIVE.includes(j.status) || j.lane === "auto") continue;
             if (!Object.hasOwn(this.lanes, j.lane))
               throw Error("unknown queue lane");
             const lane = this.lanes[j.lane];
-            if (lane.transport === "ssh" && !lane.host)
+            if (!lane.disabled && lane.transport === "ssh" && !lane.host)
               throw Error(j.lane + ": configure SSH host");
           }
           await this.tick(state);
@@ -647,6 +739,8 @@ export async function main(
     run: "",
     check: "",
     clear: "lane",
+    status: "",
+    lane: "action lane [reason]",
     backfill: "",
   };
   const a = parseCommand(
@@ -660,6 +754,60 @@ export async function main(
   const root = directory ?? state_dir(a.repo),
     lanes = load_json(join(root, "routing.json"), {}).lanes;
   if (!lanes) throw Error("no routing lanes");
+  if (a.cmd === "lane")
+    return locked(root, "runner.lock", async () => {
+      const file = join(root, "routing.json");
+      const routing = load_json(file);
+      if (!Object.hasOwn(routing.lanes, a.lane)) throw Error("unknown lane");
+      const lane = routing.lanes[a.lane];
+      if (a.action === "disable") lane.disabled = true;
+      else if (a.action === "enable" && !a.reason) delete lane.disabled;
+      else throw Error("expected disable LANE [reason] or enable LANE");
+      if (a.reason) lane.disabled_reason = a.reason;
+      else delete lane.disabled_reason;
+      // An administrative toggle is not a repair of a broken SSH worker.
+      const path = join(root, "queue_state.json");
+      const state: State = load_json(path, { jobs: [] });
+      const previous = fs.statSync(file).mtimeMs;
+      save(file, routing);
+      for (const failure of Object.values(state.broken ?? {}))
+        if (failure.mtime === previous)
+          failure.mtime = fs.statSync(file).mtimeMs;
+      if (state.broken) save(path, state);
+    });
+  if (a.cmd === "status") {
+    const state: State = load_json(join(root, "queue_state.json"), {
+      jobs: [],
+    });
+    for (const [label, lane] of Object.entries(lanes as Record<string, Row>)) {
+      const { in_flight, waiting } = counts(state, label);
+      const used = state.limits?.[label]?.usedPercent;
+      console.log(
+        label,
+        "in_flight=" + in_flight,
+        "waiting=" + waiting,
+        "usage_left=" + (used == null ? "unknown" : 100 - used + "%"),
+        "disabled=" + !!lane.disabled,
+        "broken=" + !!state.broken?.[label],
+        lane.disabled_reason ?? "",
+      );
+    }
+    for (const job of state.jobs) {
+      const waiting = ["queued", "queued_cont"].includes(job.status);
+      console.log(
+        job.repo,
+        job.key,
+        job.status,
+        job.lane,
+        job.lane_reason ?? (job.lane === "auto" ? "unassigned" : "pinned"),
+        waiting
+          ? (waitReason(state, lanes, job) ??
+              (job.wait_reason === "no eligible lane" ? job.wait_reason : ""))
+          : "",
+      );
+    }
+    return;
+  }
   if (a.cmd === "backfill" || a.cmd === "clear")
     return locked(root, "runner.lock", async () => {
       const path = join(root, "queue_state.json"),

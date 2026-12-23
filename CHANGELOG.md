@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Distribute jobs with omitted or `auto` lanes at dispatch by load and remaining quota. Support `provider`, `lanes` and `after` while preserving named pins and usage gates.
+- Add `runner status` and `runner lane disable NAME [reason]` / `runner lane enable NAME`.
+
 - Record terminal runner jobs once, including quota samples, PRs and optional Codex token counts. Recover missing sessions with `runner backfill`.
 - Read Hermes usage from SQLite and report daily coordinator costs, worker totals and estimated offload in text or JSON.
 - Validate SSH prompt order, probe lanes with `runner check` and suspend fast failures until routing changes or `runner clear <lane>`.

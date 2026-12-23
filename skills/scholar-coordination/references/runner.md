@@ -54,6 +54,36 @@ containing `PUSHED-TO-RELAY`, the runner appends the repository and branch as
 two arguments. Use a trusted script that validates both, fetches the branch
 and pushes without force. Check `relay.ok` for the result.
 
+## Job routing
+
+Enqueue accepts a JSON array. This pair runs in order even if different workers
+pick up the two branches.
+
+```json
+[
+  {"repo":"org/project","key":"A","branch":"work/a","title":"Schema","prompt":"Add the schema.","provider":"codex"},
+  {"repo":"org/project","key":"B","branch":"work/b","title":"Client","prompt":"Build on work/a.","lane":"auto","lanes":["codex-1","codex-2"],"after":"A"}
+]
+```
+
+- A named `lane` pins the job, including existing queue files and named lanes
+  from `work_queue.ts --emit-jobs`. Omit it or set it to `"auto"` to distribute.
+  Optional `provider` and `lanes` filters on auto jobs apply together.
+- At dispatch, the runner skips the coordinator, disabled or broken lanes,
+  unconfigured SSH hosts, full lanes and lanes at or above their usage cap.
+  It minimizes running plus assigned waiting jobs, then prefers more remaining
+  quota, then routing file order. Unassigned jobs stay available to any matching
+  worker. Once sent, continuations stay on the selected lane.
+- `after` requires the latest job with that key in the same repository to be
+  `done`. Missing, blocked and failed prerequisites keep the job waiting.
+  Include any required base branch in the prompt.
+- `runner.ts lane disable NAME [reason]` sets `disabled: true` and the optional
+  `disabled_reason` in routing.json. Quote multiword reasons. Running work
+  continues. Pinned jobs wait with `lane disabled` until `runner.ts lane enable NAME`.
+- `runner.ts status` shows assignments and reasons, in-flight and assigned
+  waiting counts, disabled and broken flags, and remaining quota from the last
+  sample (unknown before sampling). Unassigned auto jobs count toward no lane.
+
 ## Run and inspect
 
 Review exported prompts before sending them to workers. With `JOBS` set to a
@@ -67,7 +97,8 @@ node "$S/runner.ts" run
 
 Enqueue skips active duplicates by repository and ticket key. Terminal jobs may
 be enqueued again. One loop per project polls every 60 seconds and starts up to
-one job per lane per cycle, prioritizing continuations. If the queue lock is
+one pinned job per lane, prioritizing continuations. Auto jobs can fill the
+remaining slots in the same cycle. If the queue lock is
 busy, retry enqueue after the current cycle. Inspect `queue_state.json` for
 limits, replies and errors. SSH writes per-attempt `.log`, `.stderr` and JSON
 receipts in the same directory. SSH continuations include the prior reply and

@@ -87,9 +87,14 @@ export function parseCommand(
     args,
   );
   for (const s of spec) {
-    const key = clean(s),
+    const optional = s.startsWith("[") && s.endsWith("]");
+    const key = optional ? s.slice(1, -1) : clean(s),
       v = s.startsWith("--") ? values[key] : positionals.shift();
-    if (v === undefined && (!s.startsWith("--") || s.endsWith("!")))
+    if (
+      !optional &&
+      v === undefined &&
+      (!s.startsWith("--") || s.endsWith("!"))
+    )
       fail("missing " + key);
     result[key.replaceAll("-", "_")] =
       v === undefined
