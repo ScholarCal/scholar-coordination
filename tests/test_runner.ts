@@ -443,3 +443,153 @@ test("missing logs and unavailable closing sample leave the job done", async (t)
   const [row] = load_ledger(root);
   assert.deepEqual([row.tokens, row.quota_after], [null, null]);
 });
+
+test("auto spreads six jobs by load, remaining usage and routing order", async (t) => {
+  const { loop, lane, state, row, dispatch, events } = fixture(t);
+  state.jobs = [];
+  const { lane: _, ...auto } = row;
+  loop.lanes = { a: lane, b: lane, c: lane };
+  lane.usage_cap = 80;
+  lane.max_in_flight = 2;
+  loop.sample = (_, name) => (name === "a" ? 70 : 10);
+  enqueue(
+    state,
+    Array.from({ length: 6 }, (_, i) => ({
+      ...auto,
+      key: String(i),
+      ...(i % 2 ? { lane: "auto" } : {}),
+    })),
+    loop.lanes,
+  );
+  await dispatch();
+  assert.deepEqual(
+    events.map((j) => j.lane),
+    ["b", "c", "a", "b", "c", "a"],
+  );
+  assert.equal(
+    load_json(loop.path).jobs[2].lane_reason,
+    "auto: lowest load (0) / 30% left",
+  );
+});
+
+test("auto excludes coordinator, disabled, broken, capped and mismatched lanes", async (t) => {
+  const { loop, lane, state, row, dispatch } = fixture(t);
+  loop.lanes = {
+    lead: lane,
+    off: { ...lane, disabled: true },
+    bad: lane,
+    capped: lane,
+    other: { ...lane, provider: "gemini" },
+    c: lane,
+    b: lane,
+  };
+  loop.coordinator = "lead";
+  state.broken = { bad: { mtime: 0 } };
+  state.jobs = [];
+  loop.sample = (_, name) => (name === "capped" ? 60 : 10);
+  enqueue(
+    state,
+    [
+      {
+        ...row,
+        lane: "auto",
+        lanes: ["lead", "off", "bad", "capped", "other", "b"],
+      },
+    ],
+    loop.lanes,
+  );
+  await dispatch();
+  assert.equal(state.jobs[0].lane, "b");
+});
+
+test("legacy pin waits while disabled and same-repo after waits for done", async (t) => {
+  const { root, loop, lane, row, state, job, dispatch, answer } = fixture(t);
+  const path = join(root, "routing.json");
+  save(path, { lanes: { a: lane, b: lane }, roles: { coordinator: "lead" } });
+  await main(["lane", "disable", "a", "maintenance"], root);
+  loop.lanes = load_json(path).lanes;
+  assert.equal(loop.lanes.a.disabled_reason, "maintenance");
+  delete job.provider;
+  state.jobs.push({ repo: "other", key: row.key, status: "done" });
+  enqueue(
+    state,
+    [{ ...row, key: "#2", lane: "auto", after: row.key }],
+    loop.lanes,
+  );
+  await dispatch();
+  assert.equal(job.wait_reason, "lane disabled");
+  assert.equal(state.jobs[2].status, "queued");
+  await main(["lane", "enable", "a"], root);
+  loop.lanes = load_json(path).lanes;
+  await dispatch();
+  assert.equal(job.lane, "a");
+  assert.equal(job.status, "running");
+  assert.equal(state.jobs[2].status, "queued");
+  await answer();
+  await dispatch();
+  assert.equal(state.jobs[2].status, "running");
+});
+
+test("recheck usage after a send and leave waiting auto jobs unassigned", async (t) => {
+  const { loop, lane, state, row, dispatch, prompts } = fixture(t);
+  state.jobs = [];
+  loop.lanes.b = { ...lane };
+  loop.sample = () => (prompts.length ? 60 : 10);
+  enqueue(
+    state,
+    [1, 2].map((key) => ({ ...row, key: String(key), lane: "auto" })),
+    loop.lanes,
+  );
+  await dispatch();
+  assert.equal(prompts.length, 1);
+  assert.equal(state.jobs[1].lane, "auto");
+  loop.sample = () => 10;
+  await dispatch();
+  assert.equal(state.jobs[1].lane, "b");
+});
+
+test("run reads coordinator role and reports assignment and lane counts", async (t) => {
+  const { loop, root, state, lane, row } = fixture(t);
+  save(join(root, "routing.json"), {
+    roles: { coordinator: "a" },
+    lanes: { a: lane, b: lane },
+  });
+  state.jobs = [];
+  enqueue(state, [{ ...row, lane: "auto" }], loop.lanes);
+  save(loop.path, state);
+  loop.sleep = async () => writeFileSync(join(root, "STOP"), "");
+  await loop.run();
+  const lines: string[] = [];
+  t.mock.method(console, "log", (...args: unknown[]) =>
+    lines.push(args.join(" ")),
+  );
+  await main(["status"], root);
+  assert.match(
+    lines.join("\n"),
+    /b in_flight=1 waiting=0 usage_left=90% disabled=false broken=false/,
+  );
+  assert.match(lines.join("\n"), /#1 running b auto: lowest load/);
+});
+
+test("assigned waiting jobs count toward load even when waiting on after", async (t) => {
+  const { loop, lane, state, job, row, dispatch } = fixture(t);
+  loop.lanes.b = { ...lane };
+  job.after = "#previous";
+  loop.sample = (_, name) => (name === "a" ? 1 : 55);
+  enqueue(state, [{ ...row, key: "#2", lane: "auto" }], loop.lanes);
+  await dispatch();
+  assert.equal(state.jobs[1].lane, "b");
+});
+
+test("lane toggles preserve broken workers until repair", async (t) => {
+  const { loop, root, state, lane, prompts } = fixture(t);
+  save(join(root, "routing.json"), { lanes: { a: lane, b: lane } });
+  state.broken = { a: { mtime: loop.routingTime() } };
+  save(loop.path, state);
+  await main(["lane", "disable", "b"], root);
+  await main(["lane", "enable", "b"], root);
+  const saved = load_json(loop.path);
+  await loop.dispatch(saved);
+  assert.equal(prompts.length, 0);
+  assert.ok(saved.broken.a);
+});

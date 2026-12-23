@@ -40,6 +40,20 @@ node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project enque
 node skills/scholar-coordination/scripts/runner.ts --repo /path/to/project run   # stops when the queue is empty or a STOP file exists
 ```
 
+### Spread jobs across workers
+
+Omit `lane` or use `"lane": "auto"` to let the runner pick a worker at dispatch.
+For example, replace `"lane": "codex-1"` in a job with `"provider": "codex"`
+to use any eligible Codex worker. Keep a named lane to pin the job.
+The runner favors the lowest load, then the most remaining quota. Use
+`lanes` to restrict worker names and `after` to wait for a job key in the same repository.
+
+```sh
+npx scholar-coordination runner lane disable codex-3 "reserved for local work"
+npx scholar-coordination runner status
+npx scholar-coordination runner lane enable codex-3
+```
+
 ## Everything else it does
 
 - **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.ts sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.ts status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
@@ -199,7 +213,7 @@ All scripts are in `skills/scholar-coordination/scripts/` and use only Node.js b
 | `work_queue.ts [--lanes 01,02] [--models] [--json out]` | Next item per lane, ranked ready queues, blockers and cycles. See [references/queue.md](skills/scholar-coordination/references/queue.md). |
 | `init.ts [--lane <worktree>] [repo]` | Set up state for a repo, or copy `AGENTS.md` and `GEMINI.md` into a lane worktree. Never overwrites. |
 | `route.ts <size:kind:stack> [--issue N] [--json]` | Print the lane, provider and model for a ticket. `--role helper` prints a role's lane. |
-| `runner.ts [--repo PATH] <enqueue --from-jobs FILE\|run>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
+| `runner.ts [--repo PATH] <enqueue --from-jobs FILE\|run\|status\|lane disable LANE [reason]\|lane enable LANE>` | Quota-gated job runner: dispatches jobs to lanes over SSH or ScholarCal device agents, continues `CONTINUE NEEDED` jobs, logs to the calendar. See [references/runner.md](skills/scholar-coordination/references/runner.md). |
 | `sprint.ts [--apply]` | Sprint-end tier suggestions, estimate misses and unchecked reverts. |
 | `usage.ts <transcript.jsonl>` | Token and API-equivalent cost of a Claude transcript, plus per-provider quota readers (Codex, Gemini) used by routing and the runner. |
 
