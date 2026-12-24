@@ -120,22 +120,42 @@ export class ScholarCal implements Transport {
       body,
       this.cfg.mcp_key_env,
       headers,
-    );
+    ).catch((e: unknown) => {
+      // MCP returns 404 for an expired session. A missing endpoint at
+      // initialization is a configuration error.
+      if (this.sid && e instanceof Error && e.message === "HTTP 404")
+        throw Error("MCP session lost");
+      throw e;
+    });
     this.sid = meta["mcp-session-id"] ?? meta["Mcp-Session-Id"] ?? this.sid;
     if (notify) return;
     if (/^(event:|data:|:)/.test(raw.trimStart())) {
       for (const line of raw.split(/\r?\n/))
         if (line.startsWith("data:") && line.slice(5).trim()) {
           const message = JSON.parse(line.slice(5));
-          if (message.id === body.id && message.result) return message.result;
+          if (message?.id === body.id && message.error)
+            throw rpcError(message.error);
+          if (message?.id === body.id && message.result) return message.result;
         }
       throw Error("missing MCP response");
     }
     const msg = JSON.parse(raw);
-    if (!msg.result) throw Error("missing MCP response");
+    if (msg?.error) throw rpcError(msg.error);
+    if (!msg?.result) throw Error("missing MCP response");
     return msg.result;
   }
-  async call(name: string, args: Row): Promise<Row> {
+  // Serialize initialization, tool calls and session resets. A failed call
+  // rejects its own result but must not poison the next call.
+  private tail = Promise.resolve();
+  call(name: string, args: Row): Promise<Row> {
+    const next = this.tail.then(() => this.invoke(name, args));
+    this.tail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+  private async invoke(name: string, args: Row): Promise<Row> {
     try {
       if (!this.ready) {
         await this.rpc("initialize", {
@@ -147,11 +167,7 @@ export class ScholarCal implements Transport {
         this.ready = true;
       }
       const result = await this.rpc("tools/call", { name, arguments: args });
-      if (result.isError) throw Error("device tool error");
-      const data =
-        result.structuredContent ??
-        JSON.parse(result.content.map((c: Row) => c.text || "").join(""));
-      return data.message ?? data;
+      return deviceResult(result);
     } catch (e) {
       this.ready = false;
       this.sid = undefined;
@@ -353,8 +369,93 @@ function waitReason(state: State, lanes: Row, job: Row) {
     return "waiting for " + job.after;
 }
 
-function logError(job: Row, action: string, e: unknown) {
-  job.error = action + ": " + (e instanceof Error ? e.name : "Error");
+function deviceResult(result: Row): Row {
+  let data = result.structuredContent;
+  if (data == null && Array.isArray(result.content)) {
+    const text = result.content.map((c: Row) => c?.text || "").join("");
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw Error(
+          result.isError ? "device tool error" : "invalid MCP content",
+        );
+      }
+    }
+  }
+  // Some proxies return the failure directly without an MCP content envelope.
+  const payload = data ?? result;
+  if (
+    Number.isInteger(payload.status) &&
+    payload.status >= 400 &&
+    payload.status < 600
+  )
+    throw Error("HTTP " + payload.status);
+  if (result.isError || payload.ok === false || payload.error) {
+    if (payload.error === "fetch failed") throw TypeError("fetch failed");
+    throw Error("device tool error");
+  }
+  if (data == null) throw Error("missing MCP content");
+  if (typeof data !== "object" || Array.isArray(data))
+    throw Error("invalid MCP content");
+  return data.message ?? data;
+}
+
+function rpcError(error: Row) {
+  if (
+    /session.*(lost|expired|invalid|not found)|invalid session/i.test(
+      error.message,
+    )
+  )
+    return Error("MCP session lost");
+  return Error("MCP request failed");
+}
+
+const networkCode =
+  /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_(SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT))$/;
+function networkCause(e: Error) {
+  const cause = e.cause as Row | undefined;
+  for (const code of [
+    e.cause,
+    cause?.code,
+    cause?.message,
+    (e as NodeJS.ErrnoException).code,
+  ])
+    if (typeof code === "string" && networkCode.test(code)) return code;
+}
+
+function transient(e: unknown) {
+  return (
+    e instanceof Error &&
+    (e.name === "TimeoutError" ||
+      networkCause(e) !== undefined ||
+      /^(fetch failed|terminated|MCP session lost|HTTP (408|429|5[0-9]{2}))$/.test(
+        e.message,
+      ))
+  );
+}
+
+// Only expose known diagnostics. Raw server bodies and subprocess errors can
+// include prompts, authorization headers or entire command lines.
+function logError(job: Row, action: string, e: unknown, retry = 0) {
+  const err = e instanceof Error ? e : Error();
+  const safe =
+    /^(HTTP [0-9]{3}|fetch failed|terminated|MCP session lost|MCP request failed|missing MCP (response|content)|invalid MCP content|device tool error|missing device receipt|missing key|configure device and runtime|device prompt exceeds 8000 characters|invalid reply)$/;
+  const cause = networkCause(err);
+  job.error =
+    action +
+    ": " +
+    (retry ? "retry " + retry + " " : "") +
+    (err instanceof TypeError
+      ? "TypeError"
+      : err.name === "TimeoutError"
+      ? "TimeoutError"
+      : "Error");
+  if (safe.test(err.message)) job.error += ": " + err.message;
+  else if (err instanceof SyntaxError) job.error += ": invalid JSON response";
+  else if (err.message.startsWith("Failed to parse URL"))
+    job.error += ": invalid URL";
+  if (cause) job.error += " (cause " + cause + ")";
   console.error(job.key, job.error);
 }
 const now = () => Date.now() / 1000;
@@ -561,10 +662,9 @@ export class Runner {
   stopped() {
     return fs.existsSync(join(this.root, "STOP"));
   }
-  async dispatch(state: State) {
+  async dispatch(state: State, stamp = this.routingTime()) {
     const available = new Map<string, number>();
     const pinned = new Set<string>();
-    const stamp = this.routingTime();
     for (const [label, failure] of Object.entries(state.broken ?? {}))
       if (failure.mtime != null && failure.mtime !== stamp)
         delete state.broken![label];
@@ -578,6 +678,11 @@ export class Runner {
     ];
     for (const job of pending) {
       if (this.stopped()) return;
+      // Keep the retry count in the existing diagnostic across runner restarts.
+      const retry = Number(
+        /^dispatch: retry ([12]) /.exec(job.error ?? "")?.[1] ?? 0,
+      );
+      if (retry && now() < job.attempt_started + 60 * retry) continue;
       const reason = waitReason(state, this.lanes, job);
       if (reason) {
         job.wait_reason = reason;
@@ -639,14 +744,24 @@ export class Runner {
         : "pinned";
       const previous = job.status,
         continuing = previous === "queued_cont";
-      const id = randomUUID();
-      if (!continuing)
+      // Deduplication is scoped to the destination device.
+      if (
+        retry &&
+        (lane.transport !== "scholarcal" || job.routing_mtime !== stamp)
+      ) {
+        job.status = "blocked";
+        job.error = "verify dispatch after routing change";
+        this.finish(state, job);
+        continue;
+      }
+      const id = retry ? job.dispatch_id : randomUUID();
+      if (!retry && !continuing)
         Object.assign(job, {
           started: now(),
           quota_before: used,
           quota_before_at: state.limits![label].at,
         });
-      if (!continuing || lane.transport === "ssh")
+      if (!retry && (!continuing || lane.transport === "ssh"))
         (job.attempts ??= []).push(id);
       let prompt = continuing ? RESUME : job.prompt;
       if (!continuing || lane.transport === "ssh")
@@ -662,7 +777,7 @@ export class Runner {
       Object.assign(job, {
         dispatch_id: id,
         attempt_started: now(),
-        routing_mtime: this.routingTime(),
+        routing_mtime: stamp,
         provider: lane.provider,
         model: lane.model,
         transport: lane.transport,
@@ -674,11 +789,19 @@ export class Runner {
       try {
         receipt = await transport.send(lane, job, prompt);
       } catch (e) {
+        const again =
+          lane.transport === "scholarcal" && transient(e) && retry < 2;
+        logError(job, "dispatch", e, again ? retry + 1 : 0);
+        if (again) {
+          job.attempt_started = now();
+          save(this.path, state);
+          continue;
+        }
         job.status = "blocked";
-        logError(job, "dispatch", e);
         this.finish(state, job);
         continue;
       }
+      if (retry) delete job.error;
       Object.assign(job, {
         mid: receipt[0],
         thread: receipt[1],
@@ -718,7 +841,7 @@ export class Runner {
               throw Error(j.lane + ": configure SSH host");
           }
           await this.tick(state);
-          await this.dispatch(state);
+          await this.dispatch(state, stamp);
           save(this.path, state);
           return state.jobs.some((j) => ACTIVE.includes(j.status));
         });

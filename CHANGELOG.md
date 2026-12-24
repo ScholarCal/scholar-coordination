@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Serialize ScholarCal calls, report safe dispatch diagnostics and retry transient sends with the same message ID.
 - Distribute jobs with omitted or `auto` lanes at dispatch by load and remaining quota. Support `provider`, `lanes` and `after` while preserving named pins and usage gates.
 - Add `runner status` and `runner lane disable NAME [reason]` / `runner lane enable NAME`.
 

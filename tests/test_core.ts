@@ -272,3 +272,19 @@ test("sprint ignores session rows", (t) => {
     /M:docs:ui/,
   );
 });
+
+test("runner starts with a host-less coordinator and ScholarCal worker", (t) => {
+  const { home, cli } = fixture(t);
+  cli("init", home);
+  const path = join(cli("state_dir", home).trim(), "routing.json");
+  const routing = load_json(template("routing.json"));
+  delete routing.lanes.claude.host;
+  Object.assign(routing.lanes["codex-1"], {
+    transport: "scholarcal",
+    device_id: "device",
+    runtime: "codex",
+    max_in_flight: 2,
+  });
+  writeFileSync(path, JSON.stringify(routing));
+  cli("runner", "--repo", home, "run");
+});
