@@ -1,3 +1,4 @@
+import { sample } from "../skills/scholar-coordination/scripts/usage.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -767,4 +768,45 @@ test("a routing edit prevents replay to another device", async (t) => {
   await loop.dispatch(state);
   assert.equal(job.status, "blocked");
   assert.equal(sends, 1);
+});
+
+test("dispatch retains provider windows without changing eligibility", async (t) => {
+  const { loop, state, lane, job, dispatch } = fixture(t);
+  loop.sample = sample;
+  function usage(output: string) {
+    loop.config.usage_commands = {
+      a: [
+        process.execPath,
+        "-e",
+        "console.log(" + JSON.stringify(output) + ")",
+      ],
+    };
+  }
+  usage(
+    '{"rateLimits":{"primary":{"usedPercent":27},"secondary":{"usedPercent":61}}}',
+  );
+  await dispatch();
+  assert.equal(job.status, "queued");
+  const first = state.limits!.a;
+  assert.ok(first.at > 1e9 && first.at <= Date.now() / 1000);
+  assert.deepEqual(JSON.parse(JSON.stringify(first)), {
+    at: first.at,
+    usedPercent: 61,
+    five_hour_left: 73,
+    weekly_left: 39,
+  });
+  usage("invalid");
+  await dispatch();
+  assert.equal(state.limits!.a.usedPercent, 100);
+  assert.equal(state.limits!.a.weekly_left, undefined);
+  assert.equal(job.status, "queued");
+  lane.provider = job.provider = "gemini";
+  usage(
+    "Gemini Models  5 Hour Limit Remaining  12%\nGemini Models  Weekly Limit Remaining  63%",
+  );
+  await dispatch();
+  assert.equal(job.status, "running");
+  assert.equal(state.limits!.a.weekly_left, 63);
+  assert.equal(state.limits!.a.five_hour_left, 12);
+  assert.equal(state.limits!.a.usedPercent, 37);
 });

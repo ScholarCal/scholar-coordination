@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { load_json, state_dir, type Row } from "./common.ts";
-import { sample, percent } from "./usage.ts";
+import { sample, percent, type Windows } from "./usage.ts";
 import { parseCommand } from "./args.ts";
 import { workerTokens } from "./token_logs.ts";
 import { jsonLine, load_ledger, validateRouting } from "./common.ts";
@@ -716,12 +716,22 @@ export class Runner {
         if (in_flight >= maximum || (best && load > best.load)) continue;
         let used = available.get(label);
         if (used === undefined) {
+          const windows: Windows = {};
+          let error;
           try {
-            used = percent(this.sample(this.config, label, lane.provider));
+            used = percent(
+              this.sample(this.config, label, lane.provider, NaN, windows),
+            );
           } catch {
             used = 100;
+            error = "usage unavailable";
           }
-          (state.limits ??= {})[label] = { usedPercent: used, at: now() };
+          (state.limits ??= {})[label] = {
+            usedPercent: used,
+            ...windows,
+            error,
+            at: now(),
+          };
           available.set(label, used);
         }
         if (used >= percent(lane.usage_cap)) continue;
@@ -851,6 +861,117 @@ export class Runner {
     });
   }
 }
+// Keep the wire format independent of private routing and queue fields.
+function statusJson(root: string, routing: Row, state: State) {
+  const lanes: Row = Object.create(null),
+    broken: Row = Object.create(null),
+    limits: Row = Object.create(null);
+  for (const [name, lane] of Object.entries(
+    routing.lanes as Record<string, Row>,
+  )) {
+    const { in_flight, waiting } = counts(state, name);
+    if (state.broken?.[name]) broken[name] = true;
+    lanes[name] = {
+      name,
+      provider: lane.provider,
+      model: lane.model ?? null,
+      host: lane.host ?? null,
+      transport: lane.transport,
+      device_id: lane.device_id ?? null,
+      runtime: lane.runtime ?? null,
+      role: lane.role ?? null,
+      reachable: lane.reachable ?? null,
+      disabled: !!lane.disabled,
+      disabled_reason: lane.disabled_reason ?? null,
+      broken: !!broken[name],
+      max_in_flight: lane.max_in_flight,
+      usage_cap: lane.usage_cap,
+      in_flight,
+      waiting,
+    };
+    const sample = state.limits?.[name];
+    if (sample && Number.isFinite(sample.at)) {
+      limits[name] = {
+        at: sample.at,
+        five_hour_left: sample.five_hour_left ?? null,
+        weekly_left: sample.weekly_left ?? null,
+        overall_left:
+          sample.error || sample.usedPercent == null
+            ? null
+            : 100 - sample.usedPercent,
+        error: sample.error ? "usage unavailable" : null,
+      };
+    }
+  }
+  // Worker logs can echo the brief or credentials. Redact before truncation.
+  const privateText = new Set(
+    [
+      ...state.jobs.map((j) => j.prompt),
+      ...Object.entries(process.env)
+        .filter(([key]) => /key|token|secret|password|credential/i.test(key))
+        .map(([, value]) => value),
+    ].filter(Boolean),
+  );
+  function redact(reply: string) {
+    for (const text of privateText)
+      reply = reply.replaceAll(text, "[redacted]");
+    return reply
+      .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/g, "[redacted]")
+      .replace(
+        /\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)\S+/gi,
+        "[redacted]",
+      )
+      .replace(
+        /\b(?:api[_-]?key|token|password|secret)\s*[:=]\s*[^\n]+/gi,
+        "[redacted]",
+      )
+      .replace(/\b[A-Z_][A-Z0-9_]*\s*=\s*[^\n]+/g, "[redacted]");
+  }
+  const jobs = state.jobs.map((job) => {
+    const replies: Row[] = job.replies ?? [];
+    let pr = null,
+      last = "";
+    for (const { reply } of replies) {
+      const clean = redact(String(reply ?? ""));
+      last = clean;
+      for (const match of clean.matchAll(
+        /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/g,
+      ))
+        pr = match[0];
+    }
+    const waiting = ["queued", "queued_cont"].includes(job.status);
+    return {
+      key: job.key,
+      repo: job.repo,
+      branch: job.branch,
+      title: job.title,
+      lane: job.lane,
+      status: job.status,
+      lane_reason:
+        job.lane_reason ?? (job.lane === "auto" ? "unassigned" : "pinned"),
+      wait_reason: waiting
+        ? (waitReason(state, routing.lanes, job) ??
+          (job.wait_reason === "no eligible lane" ? job.wait_reason : null))
+        : null,
+      started: job.started ?? null,
+      finished: job.finished ?? null,
+      last_reply: last
+        ? Array.from(last.slice(0, 1000)).slice(0, 500).join("")
+        : null,
+      pr,
+    };
+  });
+  return {
+    version: 1,
+    stopped: fs.existsSync(join(root, "STOP")),
+    roles: { coordinator: routing.roles?.coordinator ?? "claude" },
+    lanes,
+    broken,
+    limits,
+    jobs,
+  };
+}
+
 export async function main(
   args = process.argv.slice(2),
   directory?: string,
@@ -862,7 +983,7 @@ export async function main(
     run: "",
     check: "",
     clear: "lane",
-    status: "",
+    status: "--json?",
     lane: "action lane [reason]",
     backfill: "",
   };
@@ -875,7 +996,8 @@ export async function main(
       : args,
   );
   const root = directory ?? state_dir(a.repo),
-    lanes = load_json(join(root, "routing.json"), {}).lanes;
+    routing = load_json(join(root, "routing.json"), {}),
+    lanes = routing.lanes;
   if (!lanes) throw Error("no routing lanes");
   if (a.cmd === "lane")
     return locked(root, "runner.lock", async () => {
@@ -902,6 +1024,10 @@ export async function main(
     const state: State = load_json(join(root, "queue_state.json"), {
       jobs: [],
     });
+    if (a.json) {
+      console.log(JSON.stringify(statusJson(root, routing, state)));
+      return;
+    }
     for (const [label, lane] of Object.entries(lanes as Record<string, Row>)) {
       const { in_flight, waiting } = counts(state, label);
       const used = state.limits?.[label]?.usedPercent;

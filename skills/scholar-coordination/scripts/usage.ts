@@ -15,23 +15,40 @@ export function percent(value: unknown) {
     throw Error("invalid usage percentage");
   return value;
 }
-export function parse_usage(provider: string, output: string, fallback = 100) {
+export type Windows = { five_hour_left?: number; weekly_left?: number };
+export function parse_usage(
+  provider: string,
+  output: string,
+  fallback = 100,
+  windows: Windows = {},
+) {
   try {
     if (provider === "claude") return percent(JSON.parse(output).usedPercent);
     if (provider === "codex") {
       const data = JSON.parse(output),
         limits = data.rateLimits ?? data;
-      return Math.max(
-        percent(limits.primary.usedPercent),
-        percent(limits.secondary.usedPercent),
-      );
+      const primary = percent(limits.primary.usedPercent),
+        secondary = percent(limits.secondary.usedPercent);
+      windows.five_hour_left = 100 - primary;
+      windows.weekly_left = 100 - secondary;
+      return Math.max(primary, secondary);
     }
     if (provider === "gemini") {
       const m =
         /^Gemini Models[ \t]+Weekly Limit Remaining[ \t]+(\d+(?:\.\d+)?)%(?=\s|$)/m.exec(
           output,
         );
-      if (m) return 100 - percent(Number(m[1]));
+      if (m) {
+        windows.weekly_left = percent(Number(m[1]));
+        // Only the weekly limit participates in the existing Gemini gate.
+        const short =
+          /^Gemini Models[ \t]+5[ -]?(?:h|hours?) Limit Remaining[ \t]+(\d+(?:\.\d+)?)%(?=\s|$)/im.exec(
+            output,
+          );
+        if (short && Number(short[1]) <= 100)
+          windows.five_hour_left = Number(short[1]);
+        return 100 - windows.weekly_left;
+      }
     }
   } catch {
     /* Dispatch fails closed. Accounting can request a missing sample. */
@@ -43,6 +60,7 @@ export function sample(
   lane: string,
   provider: string,
   fallback = 100,
+  windows?: Windows,
 ) {
   const cmds = config.usage_commands ?? {};
   const argv = Object.hasOwn(cmds, lane) ? cmds[lane] : cmds[provider];
@@ -58,7 +76,7 @@ export function sample(
       timeout: 30000,
     });
     return p.status === 0
-      ? parse_usage(provider, p.stdout, fallback)
+      ? parse_usage(provider, p.stdout, fallback, windows)
       : fallback;
   } catch {
     return fallback;

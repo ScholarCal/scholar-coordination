@@ -288,3 +288,112 @@ test("runner starts with a host-less coordinator and ScholarCal worker", (t) => 
   writeFileSync(path, JSON.stringify(routing));
   cli("runner", "--repo", home, "run");
 });
+
+test("runner status v1 selects --repo and only publishes display fields", (t) => {
+  const { home, cli } = fixture(t);
+  const repo = join(home, "selected");
+  cli("init", repo);
+  const root = cli("state_dir", repo).trim();
+  const lane = {
+    provider: "claude",
+    transport: "ssh",
+    max_in_flight: 1,
+    usage_cap: 60,
+    disabled: true,
+    disabled_reason: "reserved",
+  };
+  const job = {
+    key: "#1",
+    repo: "project",
+    branch: "work/1",
+    title: "issue",
+    lane: "claude",
+    status: "queued_cont",
+    started: 100,
+  };
+  writeFileSync(
+    join(root, "routing.json"),
+    JSON.stringify({
+      lanes: {
+        claude: {
+          ...lane,
+          command: ["private-command"],
+          env: { DATA: "private-env" },
+        },
+      },
+    }),
+  );
+  writeFileSync(join(root, "STOP"), "");
+  writeFileSync(
+    join(root, "queue_state.json"),
+    JSON.stringify({
+      jobs: [
+        {
+          ...job,
+          prompt: "private-brief",
+          error: "private-error",
+          replies: [
+            {
+              reply: "https://github.com/example/project/pull/42?private-query",
+            },
+            {
+              reply:
+                "Updated private-brief\nTOKEN=private-value\n" +
+                "x".repeat(600),
+            },
+          ],
+        },
+      ],
+      broken: { claude: { error: "private-diagnostic" } },
+      limits: { claude: { usedPercent: 35, at: 123.5 } },
+    }),
+  );
+  const status = (...args: string[]) =>
+    cli("cli", "runner", "--repo", repo, "status", ...args);
+  const raw = status("--json");
+  assert.doesNotMatch(raw, /private-|prompt|command/);
+  assert.deepEqual(JSON.parse(raw), {
+    version: 1,
+    stopped: true,
+    roles: { coordinator: "claude" },
+    lanes: {
+      claude: {
+        ...lane,
+        name: "claude",
+        model: null,
+        host: null,
+        device_id: null,
+        runtime: null,
+        role: null,
+        reachable: null,
+        broken: true,
+        in_flight: 0,
+        waiting: 1,
+      },
+    },
+    broken: { claude: true },
+    limits: {
+      claude: {
+        at: 123.5,
+        five_hour_left: null,
+        weekly_left: null,
+        overall_left: 65,
+        error: null,
+      },
+    },
+    jobs: [
+      {
+        ...job,
+        lane_reason: "pinned",
+        wait_reason: "lane disabled",
+        finished: null,
+        last_reply: "Updated [redacted]\n[redacted]\n".padEnd(500, "x"),
+        pr: "https://github.com/example/project/pull/42",
+      },
+    ],
+  });
+  assert.equal(
+    status(),
+    "claude in_flight=0 waiting=1 usage_left=65% disabled=true broken=true reserved\nproject #1 queued_cont claude pinned lane disabled\n",
+  );
+});

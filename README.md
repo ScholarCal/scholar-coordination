@@ -54,6 +54,17 @@ npx scholar-coordination runner status
 npx scholar-coordination runner lane enable codex-3
 ```
 
+### Runner status JSON
+
+Run `scholar-coordination runner --repo <path> status --json` or omit
+`--repo <path>` for the current repository. This read-only snapshot uses
+cached samples and never dispatches work. Version 1 returns one object.
+
+- `version` is 1, `stopped` reflects the STOP file, and `roles.coordinator` identifies the coordinator.
+- `lanes[name]` contains `name`, `provider`, `model`, `host`, `transport`, `device_id`, `runtime`, `role`, `reachable`, `disabled`, `disabled_reason`, `broken`, `usage_cap`, `max_in_flight`, `in_flight` and `waiting`. A host may be null. `broken` maps only broken lane names to true.
+- `limits[name]` exists after sampling. It contains `at` (Unix seconds), `five_hour_left`, `weekly_left`, `overall_left` (percentages from 0 to 100) and `error`. Unknown values are null. Older samples have only the aggregate. Codex uses the lower remaining window, Gemini uses weekly remaining and Claude uses aggregate usage. Failed samples block dispatch.
+- `jobs[]` contains `key`, `repo`, `branch`, `title`, `lane`, `status`, `lane_reason`, `wait_reason`, `started` and `finished` (Unix seconds), `last_reply` (up to 500 characters) and `pr` (last GitHub pull request URL seen in replies). Missing details are null. Treat worker summaries as private.
+
 ## Everything else it does
 
 - **Roadmap.** `docs/roadmap.md` lists the milestones in delivery order, with due dates, goals and exit criteria, and the epics under them. `roadmap.ts sync` turns it into GitHub milestones and epic issues. Roadmap order ranks the planner, and `roadmap.ts status` reports per milestone: progress, epics, the ADRs holding it up, what's on staging and in production, and a forecast date that's flagged when it lands after the due date.
