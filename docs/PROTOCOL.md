@@ -13,6 +13,10 @@ Use Node.js 22.18+ on the coordinator and any worker running these scripts. Run
 existing project state. Keep the same config, routing, ledger and queue files
 when upgrading. Stop any previous runner before starting the new one.
 
+Claude normally coordinates. If it is out of usage, message another agent, such
+as Codex: it takes over with `--as codex` and works from the same queue. See
+[one queue, any coordinator](../skills/scholar-coordination/references/runner.md#one-queue-any-coordinator).
+
 ## Lanes
 
 A lane is one `(provider, account, machine)`. There is **no fixed number**: add as

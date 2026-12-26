@@ -4,23 +4,29 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { load_json, state_dir, type Row } from "./common.ts";
+import {
+  load_json,
+  own_state_dir,
+  state_dir,
+  type Row,
+} from "./common.ts";
 import { sample, percent, type Windows } from "./usage.ts";
 import { parseCommand } from "./args.ts";
 import { workerTokens } from "./token_logs.ts";
 import { jsonLine, load_ledger, validateRouting } from "./common.ts";
-import { quote, fileHandle } from "./utils.ts";
+import { quote, fileHandle, save } from "./utils.ts";
+import {
+  readCoordinator,
+  retireInto,
+  takeCoordinator,
+} from "./coordinator.ts";
 
 const ACTIVE = ["queued_cont", "queued", "running"];
 const LIMIT =
   /usage limit|rate[ _-]limit|model_not_found|not supported when using Codex/i;
 export const RESUME =
   "Continue the same task in the same worktree. Check git status first. Finish the remaining steps and report results. If interrupted, commit safe progress and end with CONTINUE NEEDED: <what remains>.";
-export function save(path: string, data: unknown) {
-  const tmp = path.replace(/\.json$/, ".tmp");
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  fs.renameSync(tmp, path);
-}
+export { save };
 // Publish an already populated owner file atomically. Empty lock files may
 // remain in state directories initialized by earlier releases.
 async function locked<T>(
@@ -965,11 +971,19 @@ function statusJson(root: string, routing: Row, state: State) {
     version: 1,
     stopped: fs.existsSync(join(root, "STOP")),
     roles: { coordinator: routing.roles?.coordinator ?? "claude" },
+    active_coordinator: readCoordinator(root).current,
     lanes,
     broken,
     limits,
     jobs,
   };
+}
+
+function coordinatorLine(root: string) {
+  const { current } = readCoordinator(root);
+  if (!current) return "coordinator none recorded";
+  const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+  return `coordinator ${current.agent} since=${at(current.since)} last_seen=${at(current.last_seen)}`;
 }
 
 export async function main(
@@ -979,7 +993,9 @@ export async function main(
     execFileSync("ssh", args, { timeout: 30000, stdio: "inherit" }),
 ) {
   const commands = {
-    enqueue: "--from-jobs!",
+    enqueue: "--from-jobs! --as --takeover?",
+    coordinator: "[agent] --takeover?",
+    retire: "--into!",
     run: "",
     check: "",
     clear: "lane",
@@ -995,6 +1011,20 @@ export async function main(
       ? [...args, "run"]
       : args,
   );
+  if (a.cmd === "retire") {
+    const old = directory ?? own_state_dir(a.repo);
+    // Holding both locks proves that no runner or enqueue is using this queue.
+    return locked(old, "loop.lock", () =>
+      locked(old, "runner.lock", async () => {
+        const state: State = load_json(join(old, "queue_state.json"), {
+          jobs: [],
+        });
+        if (state.jobs.some((j) => ACTIVE.includes(j.status)))
+          throw Error("this queue still has queued or running jobs");
+        retireInto(old, state_dir(a.into));
+      }),
+    );
+  }
   const root = directory ?? state_dir(a.repo),
     routing = load_json(join(root, "routing.json"), {}),
     lanes = routing.lanes;
@@ -1020,6 +1050,14 @@ export async function main(
           failure.mtime = fs.statSync(file).mtimeMs;
       if (state.broken) save(path, state);
     });
+  if (a.cmd === "coordinator") {
+    if (a.agent)
+      await locked(root, "runner.lock", async () =>
+        takeCoordinator(root, a.agent, a.takeover),
+      );
+    console.log(coordinatorLine(root));
+    return;
+  }
   if (a.cmd === "status") {
     const state: State = load_json(join(root, "queue_state.json"), {
       jobs: [],
@@ -1028,6 +1066,7 @@ export async function main(
       console.log(JSON.stringify(statusJson(root, routing, state)));
       return;
     }
+    if (readCoordinator(root).current) console.log(coordinatorLine(root));
     for (const [label, lane] of Object.entries(lanes as Record<string, Row>)) {
       const { in_flight, waiting } = counts(state, label);
       const used = state.limits?.[label]?.usedPercent;
@@ -1110,6 +1149,7 @@ export async function main(
       const path = join(root, "queue_state.json"),
         state = load_json(path, { jobs: [] });
       enqueue(state, JSON.parse(fs.readFileSync(a.from_jobs, "utf8")), lanes);
+      if (a.as) takeCoordinator(root, a.as, a.takeover);
       save(path, state);
     });
   else

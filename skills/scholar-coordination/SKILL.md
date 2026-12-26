@@ -5,12 +5,13 @@ description: Coordinate Claude, Codex and Gemini accounts across machines with p
 
 # Scholar Coordination
 
-One **coordinator** session (session 00) plans, briefs, reviews, merges and closes. Worker **sessions** (01, 02, …) each claim one ticket at a time and carry it to a reviewable PR. Per-project state lives outside the repo, in the project's Claude folder:
+One **coordinator** session (session 00) plans, briefs, reviews, merges and closes. Worker **sessions** (01, 02, …) each claim one ticket at a time and carry it to a reviewable PR. Any agent can be the coordinator: whoever gives out work records itself, and the next one continues from the same queue ([one queue, any coordinator](references/runner.md#one-queue-any-coordinator)). Per-project state lives outside the repo, in the project's Claude folder:
 
 ```
 STATE=~/.claude/projects/<slug>/metrics     # slug = absolute repo path with every non-alphanumeric char → "-"
   config.json        integration branch, queue (work source), tracker (labels, milestones), release, risk stacks
   routing.json       live model table
+  coordinator.json   which agent is giving out work now, and who did before
   ledger.jsonl       one row per worker session and per merged ticket
   sprints/<YYYY-Www>.md
 ~/.claude/projects/<slug>/memory/review-patterns.md   recurring PR defects (linked from every brief)
