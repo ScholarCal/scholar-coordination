@@ -118,6 +118,12 @@ export function runProcess(argv: string[], opts: Row) {
   if (opts.check && p.status !== 0) throw Error(p.stderr || p.stdout);
   return p;
 }
+/** Replace a JSON file in one step, so a reader never sees half of it. */
+export function save(path: string, data: unknown) {
+  const tmp = path.replace(/\.json$/, ".tmp");
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.renameSync(tmp, path);
+}
 export function quote(s: string) {
   return /^[a-zA-Z0-9_@%+=:,./-]+$/.test(s)
     ? s

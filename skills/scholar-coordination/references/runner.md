@@ -84,6 +84,37 @@ pick up the two branches.
   waiting counts, disabled and broken flags, and remaining quota from the last
   sample (unknown before sampling). Unassigned auto jobs count toward no lane.
 
+## One queue, any coordinator
+
+Whichever agent gives out work is the coordinator. It passes its name when it
+adds jobs, for example `--as claude` or `--as codex`. The name, start time and
+last activity are kept in `coordinator.json` in the state directory, with the
+earlier holders in `history`.
+
+Before you give out work, whichever agent you are:
+
+1. Run `node "$S/runner.ts" status`. It shows the current coordinator, every
+   job and every lane. Don't queue work that is already there.
+2. Enqueue with `--as NAME`. This records you as coordinator, or renews you.
+3. If it says another agent was coordinating in the last 10 minutes, nothing
+   was added. Add `--takeover` only when the user asked you to take over or that
+   agent is out of usage.
+
+`runner.ts coordinator` prints the holder. `runner.ts coordinator NAME` takes
+over without adding jobs. Jobs already running or queued carry on. `--as` is
+optional, so existing scripts keep working, but they leave no record.
+
+This record says who hands out work. It grants no other permission: who may
+merge is still set by your project's rules. `roles.coordinator` in routing.json
+is separate and names the lane that automatic jobs skip.
+
+State belongs to a checkout, so two folders mean two queues that can't see each
+other. To keep one, run `node "$S/runner.ts" --repo SPARE retire --into KEPT`.
+It refuses while the spare queue has a runner, or jobs queued or running. It
+writes `moved.json` in the spare state directory and deletes nothing. Every
+script run from the spare checkout then uses the kept state, including its
+routing, config and ledger. Delete `moved.json` to undo it.
+
 ## Run and inspect
 
 Review exported prompts before sending them to workers. With `JOBS` set to a
@@ -91,7 +122,7 @@ private output path, run these commands from the project.
 
 ```sh
 node "$S/work_queue.ts" --emit-jobs "$JOBS"
-node "$S/runner.ts" enqueue --from-jobs "$JOBS"
+node "$S/runner.ts" enqueue --from-jobs "$JOBS" --as claude
 node "$S/runner.ts" run
 ```
 

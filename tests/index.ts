@@ -6,5 +6,6 @@ import "./test_decisions.ts";
 import "./test_integration.ts";
 import "./test_roadmap.ts";
 import "./test_release.ts";
+import "./test_coordinator.ts";
 import "./test_runner.ts";
 import "./test_usage_report.ts";

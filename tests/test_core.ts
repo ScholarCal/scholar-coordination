@@ -356,6 +356,7 @@ test("runner status v1 selects --repo and only publishes display fields", (t) =>
     version: 1,
     stopped: true,
     roles: { coordinator: "claude" },
+    active_coordinator: null,
     lanes: {
       claude: {
         ...lane,

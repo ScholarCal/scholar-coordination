@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve as absolute } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,20 @@ export const project_dir = (path?: string) =>
     ".claude/projects",
     repo_root(path).replace(/[^a-z0-9]/giu, "-"),
   );
-export const state_dir = (path?: string) => join(project_dir(path), "metrics");
+/** The state directory of this checkout, even if its queue was retired. */
+export const own_state_dir = (path?: string) =>
+  join(project_dir(path), "metrics");
+/** The state directory to use: a retired queue names its replacement. */
+export function state_dir(path?: string): string {
+  const own = own_state_dir(path),
+    moved = load_json(join(own, "moved.json"))?.state_dir;
+  if (moved === undefined) return own;
+  if (typeof moved !== "string" || !existsSync(join(moved, "routing.json")))
+    throw Error("replacement queue not found: " + moved);
+  if (existsSync(join(moved, "moved.json")))
+    throw Error("replacement queue was retired too: " + moved);
+  return moved;
+}
 export function load_json(path: string, fallback: any = null): any {
   try {
     return JSON.parse(readFileSync(path, "utf8"));

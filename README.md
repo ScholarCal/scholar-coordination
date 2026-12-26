@@ -54,13 +54,31 @@ npx scholar-coordination runner status
 npx scholar-coordination runner lane enable codex-3
 ```
 
+### Who is coordinating
+
+Any agent can coordinate. The one giving out work names itself, and the next
+one picks up the same job list, so you can switch from Claude to Codex and back.
+
+```sh
+npx scholar-coordination runner enqueue --from-jobs jobs.json --as codex
+npx scholar-coordination runner coordinator            # who has it
+npx scholar-coordination runner coordinator codex      # take over without adding jobs
+```
+
+If a different agent acted in the last 10 minutes, the command stops and says
+so. Add `--takeover` when you are replacing it. Running jobs are not affected.
+
+Keep one queue per set of accounts. If you have two, point the spare one at the
+one you keep with `runner --repo <spare> retire --into <kept>`. Its history stays,
+and every later command run from the spare folder uses the kept queue.
+
 ### Runner status JSON
 
 Run `scholar-coordination runner --repo <path> status --json` or omit
 `--repo <path>` for the current repository. This read-only snapshot uses
 cached samples and never dispatches work. Version 1 returns one object.
 
-- `version` is 1, `stopped` reflects the STOP file, and `roles.coordinator` identifies the coordinator.
+- `version` is 1, `stopped` reflects the STOP file, and `roles.coordinator` names the lane kept off automatic jobs. `active_coordinator` is the agent giving out work now (`agent`, `since`, `last_seen` in Unix seconds), or null if none is recorded.
 - `lanes[name]` contains `name`, `provider`, `model`, `host`, `transport`, `device_id`, `runtime`, `role`, `reachable`, `disabled`, `disabled_reason`, `broken`, `usage_cap`, `max_in_flight`, `in_flight` and `waiting`. A host may be null. `broken` maps only broken lane names to true.
 - `limits[name]` exists after sampling. It contains `at` (Unix seconds), `five_hour_left`, `weekly_left`, `overall_left` (percentages from 0 to 100) and `error`. Unknown values are null. Older samples have only the aggregate. Codex uses the lower remaining window, Gemini uses weekly remaining and Claude uses aggregate usage. Failed samples block dispatch.
 - `jobs[]` contains `key`, `repo`, `branch`, `title`, `lane`, `status`, `lane_reason`, `wait_reason`, `started` and `finished` (Unix seconds), `last_reply` (up to 500 characters) and `pr` (last GitHub pull request URL seen in replies). Missing details are null. Treat worker summaries as private.
