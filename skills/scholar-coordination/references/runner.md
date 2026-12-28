@@ -26,6 +26,46 @@ calls `send_device_message`, polls `get_device_message` and continues in the sam
 thread. Briefs over 8,000 characters including the repository and branch are
 blocked to avoid truncating instructions.
 
+## Grok Build
+
+Install on the worker with `irm https://x.ai/cli/install.ps1 | iex` in PowerShell or
+`curl -fsSL https://x.ai/cli/install.sh | bash` on Unix. Run `grok login` as the worker
+or supply `XAI_API_KEY` in its environment. Keep credentials out of routing and briefs.
+
+Init includes this lane disabled. Configure its private SSH alias and worktree,
+install the usual `AGENTS.md` worker contract there, and enable it after setting up
+the capacity check below. For example, in `routing.json` under `lanes` use
+
+```json
+"grok": {
+  "provider": "grok", "transport": "ssh", "host": "builder",
+  "cwd": "/work/project-grok", "command": ["grok", "--prompt-file"],
+  "permission_mode": "default", "disabled": false,
+  "max_in_flight": 1, "usage_cap": 60
+}
+```
+
+Pin a job to `grok` or select it with a routing override. It uses the Gemini
+escalation path and respects Codex stack floors. Optional `model` selects a CLI
+model, including OpenAI- or Anthropic-compatible endpoints configured under
+`[model.<name>]` in `~/.grok/config.toml`. Omit it for the worker default.
+
+SSH sends the brief over stdin to a temporary file in the POSIX worker shell.
+Grok uses `--prompt-file` alone to enter headless mode and writes
+`--output-format streaming-json` to the private job log. Logs can include tool
+inputs and outputs. Only the final text becomes the reply. Terminal usage and
+spend are kept in `grok_attempts` on the session ledger row, with aggregate
+`tokens` and `cost_usd` null when unavailable or incomplete. The default
+permission mode keeps approval checks in place. Pre-allow necessary operations
+on the worker because this stream cannot answer prompts. Use `acceptEdits` or
+`auto` where appropriate. Only explicitly configured `bypassPermissions`
+requests always-approve for that lane.
+
+For ScholarCal delivery use `"transport": "scholarcal"`, `device_id` and a
+Grok-capable `runtime` in place of the SSH settings. The device owns its
+worktree, model, permissions and CLI invocation. A device can return streaming
+JSON as its reply for accounting, or plain text with unknown spend.
+
 ## Check capacity
 
 Set top-level `usage_commands` in `config.json` to a map from lane label to a
@@ -36,7 +76,11 @@ The command must exit successfully within 30 seconds and write one of these form
 - Codex returns `{"primary":{"usedPercent":12},"secondary":{"usedPercent":34}}`,
   optionally wrapped in `rateLimits`. The higher window counts.
 - Gemini returns an `agy usage` line like `Gemini Models  Weekly Limit Remaining  76%`.
-- Claude requires a custom adapter returning `{"usedPercent":24}`.
+- Claude and Grok require a custom adapter returning `{"usedPercent":24}`.
+  Grok's external OpenTelemetry reports consumption without a reliable remaining
+  quota. Configure `"usage_commands": {"grok": ["/path/to/check-grok-budget"]}`
+  against your budget. Unknown Grok capacity shows as `usage_left=unknown`
+  (JSON `overall_left: null`) and waits for a valid sample.
 
 Missing, failed or unreadable checks count as 100% used. The starter configuration
 has no usage commands, so it cannot dispatch until configured.
@@ -112,7 +156,7 @@ queued or running work remains, including when all remaining jobs are blocked.
 
 ## SSH checks and recovery
 
-Put options before the final prompt argument, for example `["agy", "--model", "m", "-p"]`. Only `-p`, `--prompt` or `exec` may end the command. Init and route check order. Configure all lane hosts or device settings before running. Run `node "$S/runner.ts" check` to validate lanes and probe SSH commands with the final argument replaced by `--version`. Normal startup validates without probing.
+Put options before the final prompt argument, for example `["agy", "--model", "m", "-p"]`. Except for Grok’s `--prompt-file`, only `-p`, `--prompt` or `exec` may end the command. Init and route check order. Configure all lane hosts or device settings before running. Run `node "$S/runner.ts" check` to validate lanes and probe SSH commands with the final argument replaced by `--version`. Normal startup validates without probing.
 
 A nonzero SSH exit in under 60 seconds blocks that job immediately. A recognized usage-limit reply blocks only the job. Other fast failures also store the error and routing modification time in `queue_state.json` under `broken`. Fix routing.json or run `node "$S/runner.ts" clear LANE` after repairing the host. Queued jobs can then run. Inspect the failed job before explicitly re-enqueuing it.
 

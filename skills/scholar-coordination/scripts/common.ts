@@ -93,7 +93,7 @@ export function retry_lane(
 ) {
   const p = r.lanes[label].provider;
   if (!attempt || p === "claude") return label;
-  const failures = attempt - Number(p === "gemini");
+  const failures = attempt - Number(p === "gemini" || p === "grok");
   const choices = provider_lanes(r, failures >= 2 ? "claude" : "codex");
   const exclude =
     failures === 1
@@ -123,8 +123,12 @@ export function route_ticket(
     r.size_default.M;
   const floor = r.stack_floor?.[stack],
     min = floor?.lane ?? floor;
-  const rank = (key: string) =>
-    ["gemini", "codex", "claude"].indexOf(r.lanes[key].provider);
+  const rank = (key: string) => {
+    const provider = r.lanes[key].provider;
+    return ["gemini", "codex", "claude"].indexOf(
+      provider === "grok" ? "gemini" : provider,
+    );
+  };
   if (min && rank(label) < rank(min)) label = min;
   return {
     ...describe(r, retry_lane(r, label, attempt, previous)),
@@ -149,6 +153,23 @@ export function jsonLine(value: unknown) {
 export function validateRouting(lanes: Record<string, Row>) {
   for (const [name, lane] of Object.entries(lanes)) {
     if (lane.transport !== "ssh") continue;
+    if (lane.provider === "grok") {
+      if (
+        !Array.isArray(lane.command) ||
+        lane.command.length !== 2 ||
+        typeof lane.command[0] !== "string" ||
+        !lane.command[0] ||
+        lane.command[1] !== "--prompt-file"
+      )
+        throw Error(name + ": expected [grok, --prompt-file]");
+      if (
+        !["default", "acceptEdits", "auto", "bypassPermissions"].includes(
+          lane.permission_mode ?? "default",
+        )
+      )
+        throw Error(name + ": invalid Grok permission_mode");
+      continue;
+    }
     const flags = ["-p", "--prompt", "exec"],
       cmd = lane.command;
     if (

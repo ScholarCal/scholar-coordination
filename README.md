@@ -1,6 +1,6 @@
 # scholar-coordination
 
-Run a software project with **one coordinator and many AI coding agents** — any number of Claude, Codex (OpenAI) and Gemini (Google) accounts, on any number of machines.
+Run a software project with **one coordinator and many AI coding agents** — any number of Claude, Codex (OpenAI), Gemini (Google) and [Grok Build (xAI)](skills/scholar-coordination/references/runner.md#grok-build) accounts, on any number of machines.
 
 Expensive models plan, review and merge. Cheaper accounts do the building. Every account's usage is checked before it gets work, so no account runs out mid-job and no single subscription carries the whole project.
 
@@ -19,8 +19,8 @@ tickets (GitHub issues)  →  route.ts: pick a lane by size:kind:stack
 - **Lanes.** A lane is one `(provider, account, machine)`. Add as many as you have in `routing.json`; nothing assumes a fixed number. Account logins stay in your private config — the repo only uses labels like `codex-2` or `gemini-a`.
 - **Routing by cost.** Research, docs, tests and spikes go to Gemini; features and fixes go to Codex; auth, migrations and money get a Codex build plus a Claude review. Planning and merges stay with the coordinator.
 - **Usage gates.** Per-provider usage commands (Codex limits, `agy usage`, Claude transcripts). No job starts above the cap; unreadable usage counts as full; an unreachable machine counts as unavailable.
-- **Escalation.** A failed ticket moves up one tier: Gemini → Codex → a different Codex account → Claude.
-- **Same contract for every model.** Workers follow `AGENTS.md` (Codex) or `GEMINI.md` (Gemini) or the Claude Code skill: claim, test, draft PR, report ready, never merge.
+- **Escalation.** A failed ticket moves up one tier: Gemini or Grok → Codex → a different Codex account → Claude.
+- **Same contract for every model.** Workers follow `AGENTS.md` (Codex and Grok) or `GEMINI.md` (Gemini) or the Claude Code skill: claim, test, draft PR, report ready, never merge.
 - **Multiple machines.** The runner reaches lanes over SSH (Tailscale works well) or through [ScholarCal](https://scholarcal.com) device agents, and can put every job on a calendar.
 
 Full rules: [docs/PROTOCOL.md](docs/PROTOCOL.md). Runner setup: [references/runner.md](skills/scholar-coordination/references/runner.md).
@@ -62,7 +62,7 @@ cached samples and never dispatches work. Version 1 returns one object.
 
 - `version` is 1, `stopped` reflects the STOP file, and `roles.coordinator` identifies the coordinator.
 - `lanes[name]` contains `name`, `provider`, `model`, `host`, `transport`, `device_id`, `runtime`, `role`, `reachable`, `disabled`, `disabled_reason`, `broken`, `usage_cap`, `max_in_flight`, `in_flight` and `waiting`. A host may be null. `broken` maps only broken lane names to true.
-- `limits[name]` exists after sampling. It contains `at` (Unix seconds), `five_hour_left`, `weekly_left`, `overall_left` (percentages from 0 to 100) and `error`. Unknown values are null. Older samples have only the aggregate. Codex uses the lower remaining window, Gemini uses weekly remaining and Claude uses aggregate usage. Failed samples block dispatch.
+- `limits[name]` exists after sampling. It contains `at` (Unix seconds), `five_hour_left`, `weekly_left`, `overall_left` (percentages from 0 to 100) and `error`. Unknown values are null. Older samples have only the aggregate. Codex uses the lower remaining window, Gemini uses weekly remaining and Claude and Grok use aggregate usage. Failed samples block dispatch.
 - `jobs[]` contains `key`, `repo`, `branch`, `title`, `lane`, `status`, `lane_reason`, `wait_reason`, `started` and `finished` (Unix seconds), `last_reply` (up to 500 characters) and `pr` (last GitHub pull request URL seen in replies). Missing details are null. Treat worker summaries as private.
 
 ## Everything else it does

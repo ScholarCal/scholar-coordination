@@ -42,6 +42,17 @@
       "model": "codex",
       "notes": "Builder, keep a reserve"
     },
+    "grok": {
+      "provider": "grok",
+      "transport": "ssh",
+      "host": "",
+      "cwd": "",
+      "command": ["grok", "--prompt-file"],
+      "permission_mode": "default",
+      "disabled": true,
+      "usage_cap": 60,
+      "max_in_flight": 1
+    },
     "gemini-a": {
       "provider": "gemini",
       "transport": "ssh",

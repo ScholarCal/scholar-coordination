@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { grokCommand, grokLedger, grokResult, isGrokStream } from "./grok.ts";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -219,14 +220,27 @@ function argv(value: unknown): string[] {
     throw Error("expected a command argument list");
   return value;
 }
-function launch(root: string, mid: string, host: string, command: string) {
+function launch(
+  root: string,
+  mid: string,
+  host: string,
+  command: string,
+  prompt?: string,
+) {
   const fd = fs.openSync(join(root, mid + ".log"), "w");
   try {
     const child = spawn(
       process.execPath,
       [import.meta.filename, "_ssh", root, mid, host, command],
-      { stdio: ["ignore", fd, fd], detached: true },
+      {
+        stdio: [prompt === undefined ? "ignore" : "pipe", fd, fd],
+        detached: true,
+      },
     );
+    if (child.stdin) {
+      child.stdin.on("error", () => {}); // Early SSH exit is reported by the supervisor.
+      child.stdin.end(prompt);
+    }
     child.unref();
   } finally {
     fs.closeSync(fd);
@@ -247,25 +261,34 @@ export class SSH implements Transport {
         "\nPrevious result:\n" +
         job.replies.at(-1).reply;
     if (!lane.host) throw Error("configure SSH host");
-    let command = [...argv(lane.command), prompt].map(quote).join(" ");
+    const grok = lane.provider === "grok";
+    let command = grok
+      ? grokCommand(lane)
+      : [...argv(lane.command), prompt].map(quote).join(" ");
     if (lane.cwd) command = "cd " + quote(lane.cwd) + " && " + command;
-    this.launch(this.root, job.dispatch_id, lane.host, command);
+    this.launch(
+      this.root,
+      job.dispatch_id,
+      lane.host,
+      command,
+      grok ? prompt : undefined,
+    );
     return [job.dispatch_id, null];
   }
   poll(job: Row) {
     const receipt = load_json(join(this.root, job.mid + ".json"));
     if (!receipt) return { status: "running" };
-    return {
-      ...receipt,
-      reply: fs.readFileSync(join(this.root, job.mid + ".log"), "utf8"),
-    };
+    const reply = fs.readFileSync(join(this.root, job.mid + ".log"), "utf8");
+    return job.provider === "grok"
+      ? grokResult(reply, receipt)
+      : { ...receipt, reply };
   }
 }
 function ssh(host: string, command: string, fd: number) {
   const p = spawnSync(
     "ssh",
     ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, command],
-    { stdio: ["ignore", "inherit", fd] },
+    { stdio: ["inherit", "inherit", fd] },
   );
   if (p.error) throw p.error;
   return p.status ?? 255;
@@ -440,7 +463,7 @@ function transient(e: unknown) {
 function logError(job: Row, action: string, e: unknown, retry = 0) {
   const err = e instanceof Error ? e : Error();
   const safe =
-    /^(HTTP [0-9]{3}|fetch failed|terminated|MCP session lost|MCP request failed|missing MCP (response|content)|invalid MCP content|device tool error|missing device receipt|missing key|configure device and runtime|device prompt exceeds 8000 characters|invalid reply)$/;
+    /^(HTTP [0-9]{3}|fetch failed|terminated|MCP session lost|MCP request failed|missing MCP (response|content)|invalid MCP content|device tool error|missing device receipt|missing key|configure device and runtime|configure the Grok worktree in cwd|device prompt exceeds 8000 characters|invalid reply)$/;
   const cause = networkCause(err);
   job.error =
     action +
@@ -596,7 +619,9 @@ export class Runner {
       quota_after: after,
       prs: [...prs],
       first_pass: status === "done" && conts === 0,
-      tokens: workerTokens(lane.token_logs, job),
+      ...(provider === "grok"
+        ? grokLedger(job.grok_attempts ?? [])
+        : { tokens: workerTokens(lane.token_logs, job) }),
     };
     fileHandle(join(this.root, "ledger.jsonl"), "a").write(
       jsonLine(row) + "\n",
@@ -615,6 +640,20 @@ export class Runner {
       let status: string, reply: string, msg: Row;
       try {
         msg = await this.transports[job.transport].poll(job);
+        if (
+          job.provider === "grok" &&
+          job.transport === "scholarcal" &&
+          ["answered", "failed"].includes(msg.status) &&
+          typeof msg.reply === "string" &&
+          isGrokStream(msg.reply)
+        ) {
+          fs.writeFileSync(
+            join(this.root, job.dispatch_id + ".log"),
+            msg.reply,
+            { mode: 0o600 },
+          );
+          msg = grokResult(msg.reply, msg);
+        }
         status = msg.status;
         if (!["answered", "expired", "failed"].includes(status)) continue;
         reply = msg.reply || "";
@@ -624,6 +663,8 @@ export class Runner {
         continue;
       }
       if (job.error?.startsWith("poll:")) delete job.error;
+      if (job.provider === "grok")
+        (job.grok_attempts ??= []).push(msg.spend ?? {});
       (job.replies ??= []).push({ status, reply, at: now() });
       if (LIMIT.test(reply)) job.status = "blocked";
       else if (
@@ -727,7 +768,7 @@ export class Runner {
             error = "usage unavailable";
           }
           (state.limits ??= {})[label] = {
-            usedPercent: used,
+            usedPercent: error && lane.provider === "grok" ? null : used,
             ...windows,
             error,
             at: now(),

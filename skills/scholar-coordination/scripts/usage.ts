@@ -23,7 +23,8 @@ export function parse_usage(
   windows: Windows = {},
 ) {
   try {
-    if (provider === "claude") return percent(JSON.parse(output).usedPercent);
+    if (provider === "claude" || provider === "grok")
+      return percent(JSON.parse(output).usedPercent);
     if (provider === "codex") {
       const data = JSON.parse(output),
         limits = data.rateLimits ?? data;
@@ -346,7 +347,12 @@ function main() {
     claude = provider === "claude";
   const quota = claude
     ? null
-    : sample(load_json(join(sd, "config.json"), {}), a.lane, provider);
+    : sample(
+        load_json(join(sd, "config.json"), {}),
+        a.lane,
+        provider,
+        provider === "grok" ? NaN : 100,
+      );
   if (a.record === undefined) {
     console.log(jsonLine({ lane: a.lane, provider, usedPercent: quota }));
     return;
