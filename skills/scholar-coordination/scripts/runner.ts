@@ -75,8 +75,9 @@ type Post = (
   body: Row,
   key?: string,
   headers?: Record<string, string>,
+  method?: string,
 ) => Promise<[Record<string, string>, string]>;
-const post: Post = async (url, body, key, headers) => {
+const post: Post = async (url, body, key, headers, method = "POST") => {
   const h: Record<string, string> = {
     "Content-Type": "application/json",
     ...headers,
@@ -86,7 +87,7 @@ const post: Post = async (url, body, key, headers) => {
     h.Authorization = "Bearer " + process.env[key];
   }
   const res = await fetch(url, {
-    method: "POST",
+    method,
     headers: h,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(60000),
@@ -192,23 +193,83 @@ export class ScholarCal implements Transport {
   poll(job: Row) {
     return this.call("get_device_message", { id: job.mid });
   }
+  // One calendar event per job: created on the first dispatch, then updated
+  // on every resume and once more when the job ends.
   async event(job: Row) {
     const start = Math.floor(Date.now() / 60000) * 60000;
     const stamp = (ms: number) =>
       new Date(ms).toISOString().replace(".000Z", "Z");
-    await this.post(
+    const end = stamp(start + this.cfg.minutes * 60000);
+    const title = eventTitle(job);
+    if (job.calendar_event_id) {
+      await this.post(
+        this.cfg.events_url + "/" + job.calendar_event_id,
+        { title, end_time: end },
+        this.cfg.api_key_env,
+        undefined,
+        "PATCH",
+      );
+      return;
+    }
+    const [, raw] = await this.post(
       this.cfg.events_url,
       {
-        title: [...(job.lane + ": " + job.title)].slice(0, 120).join(""),
+        title,
         calendar_id: this.cfg.calendar_id,
         timezone: this.cfg.timezone,
         start_time: stamp(start),
-        end_time: stamp(start + this.cfg.minutes * 60000),
-        idempotency_key: job.dispatch_id,
+        end_time: end,
+        // Fixed on the first dispatch so a retried create returns the same event.
+        idempotency_key: (job.calendar_event_key ??= job.dispatch_id ?? randomUUID()),
       },
       this.cfg.api_key_env,
     );
+    const id = eventId(raw);
+    if (id) job.calendar_event_id = id;
   }
+  async eventDone(job: Row) {
+    if (!job.calendar_event_id) return;
+    const prs = pullLinks(job);
+    await this.post(
+      this.cfg.events_url + "/" + job.calendar_event_id,
+      {
+        title: eventTitle(job, job.status),
+        description: [
+          "Status: " + job.status,
+          ...(job.error ? ["Error: " + String(job.error).slice(0, 300)] : []),
+          ...prs,
+        ].join("\n"),
+      },
+      this.cfg.api_key_env,
+      undefined,
+      "PATCH",
+    );
+  }
+}
+function eventTitle(job: Row, status?: string) {
+  const resumed = job.conts ? " (resumed " + job.conts + ")" : "";
+  const prefix = status ? "[" + status + "] " : "";
+  return [...(prefix + job.lane + ": " + job.title + resumed)]
+    .slice(0, 120)
+    .join("");
+}
+function eventId(raw: string): string | undefined {
+  try {
+    const body = JSON.parse(raw);
+    const id = body?.data?.id ?? body?.event?.id ?? body?.id;
+    return typeof id === "string" && id ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function pullLinks(job: Row): string[] {
+  const links = new Set<string>();
+  for (const { reply } of job.replies ?? [])
+    for (const m of String(reply).matchAll(
+      /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g,
+    ))
+      links.add(m[0]);
+  return [...links];
 }
 function argv(value: unknown): string[] {
   if (
@@ -492,6 +553,7 @@ export class Runner {
   max_continues: number;
   transports: Record<string, Transport>;
   calendar?: (job: Row) => Promise<void> | void;
+  calendarDone?: (job: Row) => Promise<void> | void;
   sample = sample;
   sleep = async (seconds: number) => {
     await sleep(seconds * 1000);
@@ -510,8 +572,10 @@ export class Runner {
       throw Error("invalid max_continues");
     const scholar = new ScholarCal(options.scholarcal ?? {});
     this.transports = { scholarcal: scholar, ssh: new SSH(root) };
-    if (options.calendar === "scholarcal")
+    if (options.calendar === "scholarcal") {
       this.calendar = (job) => scholar.event(job);
+      this.calendarDone = (job) => scholar.eventDone(job);
+    }
     else if (options.calendar != null && options.calendar !== "none")
       throw Error("invalid calendar");
   }
@@ -525,6 +589,13 @@ export class Runner {
     job.finished = now();
     this.record(job, false);
     save(this.path, state);
+    if (this.calendarDone)
+      void Promise.resolve()
+        .then(() => this.calendarDone?.(job))
+        .catch((e) => {
+          logError(job, "calendar", e);
+          save(this.path, state);
+        });
   }
   recordedIds() {
     return new Set(

@@ -240,6 +240,69 @@ test("device session thread and calendar", async (t) => {
   assert.equal(calls[4].body.idempotency_key, "attempt");
   assert.equal(calls[4].key, "KEY");
 });
+test("one calendar event per job across resumes", async () => {
+  const calls: Row[] = [];
+  const client = new ScholarCal(
+    { events_url: "events", api_key_env: "KEY", timezone: "UTC", calendar_id: "cal", minutes: 30 },
+    async (url, body, key, _headers, method = "POST") => {
+      calls.push({ url, body, key, method });
+      if (method === "POST") return [{}, JSON.stringify({ success: true, data: { id: "ev1" } })];
+      return [{}, "{}"];
+    },
+  );
+  const job: Row = { key: "#1", repo: "r", lane: "codex-2", title: "Build", conts: 0, dispatch_id: "d1" };
+  await client.event(job);
+  for (const [n, id] of [[1, "d2"], [2, "d3"], [3, "d4"]] as const) {
+    Object.assign(job, { conts: n, dispatch_id: id });
+    await client.event(job);
+  }
+  assert.equal(calls.filter((c) => c.method === "POST").length, 1);
+  assert.equal(calls[0].body.idempotency_key, "d1");
+  assert.equal(job.calendar_event_id, "ev1");
+  const patches = calls.filter((c) => c.method === "PATCH");
+  assert.equal(patches.length, 3);
+  assert.ok(patches.every((c) => c.url === "events/ev1"));
+  assert.equal(patches[2].body.title, "codex-2: Build (resumed 3)");
+  Object.assign(job, {
+    status: "done",
+    replies: [{ reply: "#7 ready https://github.com/o/r/pull/7 and https://github.com/o/r/pull/7" }],
+  });
+  await client.eventDone(job);
+  const last = calls.at(-1)!;
+  assert.equal(last.method, "PATCH");
+  assert.equal(last.body.title, "[done] codex-2: Build (resumed 3)");
+  assert.equal(last.body.description, "Status: done\nhttps://github.com/o/r/pull/7");
+});
+test("unparseable create response retries with the same key", async () => {
+  const calls: Row[] = [];
+  const client = new ScholarCal(
+    { events_url: "events", minutes: 30 },
+    async (url, body, _key, _headers, method = "POST") => {
+      calls.push({ url, body, method });
+      return [{}, "not json"];
+    },
+  );
+  const job: Row = { key: "#2", repo: "r", lane: "a", title: "t", conts: 0, dispatch_id: "first" };
+  await client.event(job);
+  Object.assign(job, { conts: 1, dispatch_id: "second" });
+  await client.event(job);
+  assert.deepEqual(calls.map((c) => [c.method, c.body.idempotency_key]), [["POST", "first"], ["POST", "first"]]);
+  await client.eventDone(job);
+  assert.equal(calls.length, 2);
+});
+test("finish patches the event only when a calendar is configured", async (t) => {
+  const { loop, state, job } = fixture(t);
+  const done: Row[] = [];
+  loop.calendarDone = (j) => {
+    done.push(j);
+  };
+  loop.finish(state, job);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(done.length, 1);
+  const quiet = new Runner(loop.root, { runner: { max_continues: 1, calendar: "none" } }, loop.lanes);
+  assert.equal(quiet.calendar, undefined);
+  assert.equal(quiet.calendarDone, undefined);
+});
 
 import { mkdirSync, utimesSync } from "node:fs";
 import { load_ledger } from "../skills/scholar-coordination/scripts/common.ts";
